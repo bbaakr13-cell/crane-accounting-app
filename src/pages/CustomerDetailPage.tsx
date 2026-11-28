@@ -145,7 +145,7 @@ export function CustomerDetailPage() {
         </Card>
 
         {/* VIP loyalty card: stored separately from existing financial records */}
-        <CustomerVipCard customerId={customer.id} customerName={customer.name} jobs={jobs} />
+        <CustomerVipCard customerId={customer.id} customerName={customer.name} customerPhone={customer.phone || ''} jobs={jobs} />
 
         {/* Financial summary */}
         <section className="grid grid-cols-3 gap-2.5 mb-4">
