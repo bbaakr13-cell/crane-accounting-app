@@ -10,6 +10,12 @@ import { fetchAllCustomersWithTotals, createCustomer, type CustomerWithTotals } 
 import { formatSAR } from '@/lib/format';
 
 type PhoneContact = { name: string; phone: string };
+type NativeContactName = { displayName?: string; fullName?: string; givenName?: string; familyName?: string; organizationName?: string };
+
+function contactName(contact: NativeContactName): string {
+  return [contact.displayName, contact.fullName, [contact.givenName, contact.familyName].filter(Boolean).join(' '), contact.organizationName]
+    .find(name => typeof name === 'string' && name.trim().length > 0)?.trim() || '';
+}
 
 function digits(value: string) {
   return String(value || '')
@@ -49,7 +55,7 @@ export function CustomersPage() {
       setCustomers(Array.isArray(list) ? list : []);
     } catch (e) {
       console.error('CUSTOMERS LOAD ERROR', e);
-      // Never erase already-loaded customers on a transient error.
+      // Keep previously loaded customers on a temporary data error.
     } finally {
       setLoading(false);
     }
@@ -89,7 +95,6 @@ export function CustomersPage() {
     setMatches([]);
     setFoundExisting(null);
     setShowAdd(false);
-    // Do not retain address-book contents after closing the form.
     setPhoneContacts([]);
     setContactsEnabled(false);
   };
@@ -98,7 +103,7 @@ export function CustomersPage() {
     setNewName(contact.name);
     setNewPhone(contact.phone);
     setMatches([]);
-    setError('');
+    setError(contact.name ? '' : 'لم يرجع الجوال اسم جهة الاتصال؛ اكتبه يدوياً قبل الحفظ.');
   };
 
   async function chooseFromPhone() {
@@ -109,13 +114,16 @@ export function CustomersPage() {
     setContactBusy(true);
     setError('');
     try {
-      // Native picker; reads only the contact explicitly selected, no address-book permission needed.
+      // With property=PhoneNumber the native picker returns displayName, not necessarily fullName.
       const result = await CapacitorContacts.pickContact({ property: ContactProperty.PhoneNumber });
       const item = result.contacts?.[0];
       if (!item) return;
       const phone = item.phoneNumbers?.[0]?.value || '';
-      const name = item.fullName || [item.givenName, item.familyName].filter(Boolean).join(' ') || item.organizationName || '';
-      if (!phone) { setError('جهة الاتصال المختارة لا تحتوي على رقم جوال.'); return; }
+      const name = contactName(item);
+      if (!phone) {
+        setError('جهة الاتصال المختارة لا تحتوي على رقم جوال.');
+        return;
+      }
       useSelectedContact({ name, phone });
     } catch (e) {
       console.warn('CONTACT PICK ERROR', e);
@@ -133,17 +141,17 @@ export function CustomersPage() {
     setContactBusy(true);
     setError('');
     try {
-      // Requires READ_CONTACTS in AndroidManifest.xml, and explicit user consent.
+      // Full address-book lookup requires READ_CONTACTS and explicit permission.
       const permission = await CapacitorContacts.requestPermissions({ permissions: ['readContacts'] });
       if (permission.readContacts !== 'granted' && permission.readContacts !== 'limited') {
-        setError('للبحث بالرقم، اسمح بقراءة جهات الاتصال من إعدادات التطبيق. ويمكنك اختيار جهة اتصال بدون هذا الإذن.');
+        setError('للبحث بالرقم، اسمح بقراءة جهات الاتصال. يمكنك أيضاً اختيار جهة اتصال بدون هذا الإذن.');
         return;
       }
-      const result = await CapacitorContacts.getContacts({ fields: ['fullName', 'givenName', 'familyName', 'organizationName', 'phoneNumbers'] });
+      const result = await CapacitorContacts.getContacts({ fields: ['displayName', 'fullName', 'givenName', 'familyName', 'organizationName', 'phoneNumbers'] });
       if (!alive.current) return;
       const list: PhoneContact[] = [];
       for (const contact of result.contacts || []) {
-        const name = contact.fullName || [contact.givenName, contact.familyName].filter(Boolean).join(' ') || contact.organizationName || '';
+        const name = contactName(contact);
         for (const item of contact.phoneNumbers || []) {
           if (name && item.value) list.push({ name, phone: item.value });
         }
@@ -154,7 +162,8 @@ export function CustomersPage() {
       if (key.length >= 7) {
         const next = list.filter(c => comparePhone(c.phone).includes(key)).slice(0, 5);
         setMatches(next);
-        if (next.length === 1 && !newName.trim()) setNewName(next[0].name);
+        const exact = next.filter(c => comparePhone(c.phone) === key);
+        if (exact.length === 1 && !newName.trim()) setNewName(exact[0].name);
       }
     } catch (e) {
       console.error('CONTACT LOOKUP ERROR', e);
@@ -172,7 +181,6 @@ export function CustomersPage() {
     setSaving(true);
     setError('');
     try {
-      // Re-check existing numbers against latest saved customer data before creating.
       const latest = await fetchAllCustomersWithTotals();
       const duplicate = normalized.length >= 8 ? latest.find(c => comparePhone(c.phone || '') === normalized) : null;
       if (duplicate) {
@@ -195,9 +203,7 @@ export function CustomersPage() {
   return (
     <AppLayout showHeader={false} showBottomNav={false}>
       <div className="pt-4">
-        {/* The header contains navigation only; the add action is kept away from the back arrow. */}
         <PageHeader title="العملاء" subtitle="إدارة حسابات العملاء" icon={Users} onBack={() => navigate('/')} />
-
         <div className="mb-4 rounded-2xl border border-gold-500/20 bg-gradient-to-bl from-[#13283f] via-[#0e1d32] to-[#0a1424] p-4 shadow-lg shadow-black/10" dir="rtl">
           <div className="flex items-center justify-between gap-3 mb-4">
             <div className="min-w-0">
@@ -210,23 +216,11 @@ export function CustomersPage() {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 mb-4">
-            <div className="rounded-xl border border-white/10 bg-white/[0.04] py-3 px-3">
-              <p className="text-[11px] text-slate-400">إجمالي العملاء</p>
-              <p className="text-xl font-extrabold text-white tabular-nums mt-1">{customers.length}</p>
-            </div>
-            <div className="rounded-xl border border-white/10 bg-white/[0.04] py-3 px-3">
-              <p className="text-[11px] text-slate-400">إجمالي المستحقات</p>
-              <p className="text-base font-extrabold text-amber-300 tabular-nums mt-1">{formatSAR(customers.reduce((sum, c) => sum + (Number(c.totalRemaining) || 0), 0))}</p>
-            </div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] py-3 px-3"><p className="text-[11px] text-slate-400">إجمالي العملاء</p><p className="text-xl font-extrabold text-white tabular-nums mt-1">{customers.length}</p></div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] py-3 px-3"><p className="text-[11px] text-slate-400">إجمالي المستحقات</p><p className="text-base font-extrabold text-amber-300 tabular-nums mt-1">{formatSAR(customers.reduce((sum, c) => sum + (Number(c.totalRemaining) || 0), 0))}</p></div>
           </div>
-          <button
-            type="button"
-            onClick={() => { setError(''); setShowAdd(true); }}
-            className="w-full min-h-12 rounded-xl bg-gradient-to-l from-gold-400 to-amber-500 text-ink-950 font-extrabold text-sm shadow-glow-gold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
-          >
-            <UserPlus className="w-5 h-5" strokeWidth={2.4} />
-            إضافة عميل جديد
-            <Plus className="w-4 h-4 opacity-75" />
+          <button type="button" onClick={() => { setError(''); setShowAdd(true); }} className="w-full min-h-12 rounded-xl bg-gradient-to-l from-gold-400 to-amber-500 text-ink-950 font-extrabold text-sm shadow-glow-gold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform">
+            <UserPlus className="w-5 h-5" strokeWidth={2.4} /> إضافة عميل جديد <Plus className="w-4 h-4 opacity-75" />
           </button>
         </div>
 
