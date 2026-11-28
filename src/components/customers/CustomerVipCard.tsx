@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Plus, Minus, FileDown, Share2, MessageCircle, ShieldCheck, Save, Check } from 'lucide-react';
+import { Crown, Plus, Minus, Share2, ShieldCheck, Save, Check } from 'lucide-react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -35,8 +35,8 @@ function readCard(id: string): CardData {
 }
 const cleanFilename = (s: string) => s.replace(/[\\/:*?"<>|]/g, '-').slice(0, 75);
 
-export function CustomerVipCard({ customerId, customerName, jobs = [] }: {
-  customerId: string; customerName: string; jobs?: CustomerJob[];
+export function CustomerVipCard({ customerId, customerName, customerPhone = '', jobs = [] }: {
+  customerId: string; customerName: string; customerPhone?: string; jobs?: CustomerJob[];
 }) {
   const [card, setCard] = useState<CardData>(() => readCard(customerId));
   const [busy, setBusy] = useState(false);
@@ -96,33 +96,47 @@ export function CustomerVipCard({ customerId, customerName, jobs = [] }: {
     pdf.addImage(png, 'PNG', 0, 0, 105, 148, undefined, 'FAST');
     return pdf;
   }
-  async function exportCard(mode: 'download' | 'share') {
+  // A single user action prepares a PDF and its explanatory caption.
+  // Android's native share sheet lets the user select WhatsApp and confirm the recipient.
+  // The public Capacitor Share API cannot force a specific WhatsApp conversation.
+  async function shareVipCard() {
     if (busy) return;
-    setBusy(true); setStatus('');
+    setBusy(true);
+    setStatus('جاري تجهيز بطاقة PDF ورسالة العميل...');
     try {
       const pdf = await makePdf();
       const name = `BAKR-PRO-VIP-${cleanFilename(customerName)}.pdf`;
       const base64 = pdf.output('datauristring').split(',')[1];
-      if (mode === 'share') {
-        const file = await Filesystem.writeFile({ directory: Directory.Cache, path: name, data: base64 });
-        await Share.share({ title: 'بطاقة BAKR PRO VIP', text: message, url: file.uri, dialogTitle: 'مشاركة بطاقة العميل PDF' });
-      } else {
-        try {
-          await Filesystem.writeFile({ directory: Directory.Documents, path: name, data: base64 });
-          setStatus(`تم حفظ PDF باسم ${name}`);
-        } catch {
-          pdf.save(name);
-          setStatus('تم إرسال PDF إلى التنزيلات.');
-        }
-      }
+      const file = await Filesystem.writeFile({
+        directory: Directory.Cache,
+        path: name,
+        data: base64,
+        recursive: true,
+      });
+      // Not every share target preserves both caption and attachment; make the text
+      // available to copy if WhatsApp drops the caption.
+      await Share.share({
+        title: `بطاقة VIP - ${customerName}`,
+        text: message,
+        url: file.uri,
+        dialogTitle: `مشاركة بطاقة VIP مع ${customerName}`,
+      });
+      setStatus('اختر واتساب ثم محادثة العميل، وتأكد أن ملف PDF والرسالة موجودان قبل الإرسال. إن اختفى النص، استخدم «نسخ الرسالة».');
     } catch (error) {
-      console.error('BAKR VIP EXPORT:', error);
-      setStatus('تعذر إخراج PDF أو المشاركة. تأكد من صلاحيات الملفات وحاول مرة ثانية.');
-    } finally { setBusy(false); }
+      console.error('BAKR VIP SHARE:', error);
+      setStatus('تعذرت المشاركة. تأكد من توفر تطبيق واتساب وصلاحية مشاركة الملفات.');
+    } finally {
+      setBusy(false);
+    }
   }
-  function whatsAppText() {
-    const link = `https://wa.me/?text=${encodeURIComponent(message)}`;
-    window.open(link, '_blank', 'noopener,noreferrer');
+
+  async function copyMessage() {
+    try {
+      await navigator.clipboard.writeText(message);
+      setStatus('تم نسخ رسالة البطاقة. الصقها في محادثة العميل إذا لم تظهر مع PDF.');
+    } catch {
+      setStatus('تعذر نسخ الرسالة تلقائياً على هذا الجهاز.');
+    }
   }
 
   const fieldClass = 'w-full rounded-xl border border-white/15 bg-[#111f33] text-white px-3 py-2.5 text-sm outline-none focus:border-amber-400';
@@ -186,11 +200,11 @@ export function CustomerVipCard({ customerId, customerName, jobs = [] }: {
           <button type="button" disabled={!jobToApprove} onClick={approveJob} className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-700 text-white text-sm font-bold p-2.5 disabled:opacity-40"><Check size={16}/> اعتماد ختم لهذا العمل</button>
           <p className="text-xs text-slate-400">لا تُحتسب نفس العملية مرتين. لا يعني دفع قيمة العمل اكتماله؛ أنت تعتمد العمل بعد التأكد.</p>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <button onClick={() => exportCard('download')} disabled={busy} className="rounded-xl bg-[#1e456b] text-white p-3 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"><FileDown size={17}/> حفظ PDF</button>
-          <button onClick={() => exportCard('share')} disabled={busy} className="rounded-xl bg-[#215c48] text-white p-3 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"><Share2 size={17}/> مشاركة PDF</button>
-        </div>
-        <button onClick={whatsAppText} className="rounded-xl w-full bg-[#145e4a] text-white p-3 font-bold text-sm flex items-center justify-center gap-2"><MessageCircle size={17}/> تجهيز رسالة واتساب</button>
+        <button type="button" onClick={shareVipCard} disabled={busy} className="rounded-xl w-full bg-gradient-to-l from-emerald-600 to-[#165b49] border border-emerald-300/20 text-white p-4 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
+          <Share2 size={19}/>{busy ? 'جاري تجهيز PDF والرسالة...' : 'إرسال بطاقة VIP للعميل (PDF + رسالة)'}
+        </button>
+        {customerPhone && <p className="text-xs text-emerald-200 text-center">رقم العميل المحفوظ: <b dir="ltr">{customerPhone}</b> — اختر محادثته من واتساب عند المشاركة.</p>}
+        <button type="button" onClick={copyMessage} className="w-full text-xs text-slate-300 underline underline-offset-4 py-1">نسخ رسالة البطاقة عند الحاجة</button>
         <div className="text-xs text-slate-400 flex items-center gap-2"><Save size={15}/> يتم حفظ إعدادات البطاقة والأختام محلياً على هذا الجهاز فقط</div>
         {status && <div className="text-xs text-amber-200" role="status">{status}</div>}
       </div>
