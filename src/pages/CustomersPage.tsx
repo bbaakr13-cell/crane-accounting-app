@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, Plus, Search, UserPlus, ContactRound, ShieldCheck, Loader2, X } from 'lucide-react';
+import { Users, Plus, Search, UserPlus, ContactRound, ShieldCheck, Loader2, X, ChevronLeft, BriefcaseBusiness } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { CapacitorContacts, ContactProperty } from '@capgo/capacitor-contacts';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -195,12 +195,44 @@ export function CustomersPage() {
   return (
     <AppLayout showHeader={false} showBottomNav={false}>
       <div className="pt-4">
-        <PageHeader title="العملاء" subtitle="إدارة حسابات العملاء" icon={Users} onBack={() => navigate('/')}
-          action={<button onClick={() => { setError(''); setShowAdd(true); }} className="w-10 h-10 rounded-xl bg-gradient-to-br from-gold-400 to-gold-600 flex items-center justify-center shadow-glow-gold active:scale-95 transition-transform flex-shrink-0"><Plus className="w-5 h-5 text-ink-950" strokeWidth={2.5} /></button>}
-        />
-        <div className="relative mb-3">
-          <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="ابحث باسم العميل أو رقم الجوال..." className="w-full bg-ink-850/80 border border-white/10 rounded-xl py-2.5 pr-10 pl-4 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-gold-500/40 transition-colors" />
+        {/* The header contains navigation only; the add action is kept away from the back arrow. */}
+        <PageHeader title="العملاء" subtitle="إدارة حسابات العملاء" icon={Users} onBack={() => navigate('/')} />
+
+        <div className="mb-4 rounded-2xl border border-gold-500/20 bg-gradient-to-bl from-[#13283f] via-[#0e1d32] to-[#0a1424] p-4 shadow-lg shadow-black/10" dir="rtl">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold tracking-widest text-gold-400">BAKR PRO • CUSTOMERS</p>
+              <h2 className="text-lg font-extrabold text-white mt-1">ملفات العملاء</h2>
+              <p className="text-xs text-slate-400 mt-1">عملاؤك وحساباتهم وبطاقات الولاء في مكان واحد</p>
+            </div>
+            <div className="h-12 w-12 flex-shrink-0 rounded-2xl bg-gold-500/10 border border-gold-500/20 flex items-center justify-center">
+              <Users className="w-6 h-6 text-gold-400" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 mb-4">
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] py-3 px-3">
+              <p className="text-[11px] text-slate-400">إجمالي العملاء</p>
+              <p className="text-xl font-extrabold text-white tabular-nums mt-1">{customers.length}</p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] py-3 px-3">
+              <p className="text-[11px] text-slate-400">إجمالي المستحقات</p>
+              <p className="text-base font-extrabold text-amber-300 tabular-nums mt-1">{formatSAR(customers.reduce((sum, c) => sum + (Number(c.totalRemaining) || 0), 0))}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setError(''); setShowAdd(true); }}
+            className="w-full min-h-12 rounded-xl bg-gradient-to-l from-gold-400 to-amber-500 text-ink-950 font-extrabold text-sm shadow-glow-gold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+          >
+            <UserPlus className="w-5 h-5" strokeWidth={2.4} />
+            إضافة عميل جديد
+            <Plus className="w-4 h-4 opacity-75" />
+          </button>
+        </div>
+
+        <div className="relative mb-3" dir="rtl">
+          <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="بحث بالاسم أو رقم الجوال..." className="w-full bg-ink-850/80 border border-white/10 rounded-xl py-3 pr-10 pl-4 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-gold-500/40 transition-colors" />
         </div>
         <p className="text-xs text-slate-500 mb-3">{loading ? 'جاري التحميل...' : `${filtered.length} عميل`}</p>
         {loading ? <Card className="p-8 text-center"><p className="text-sm text-slate-400">جاري التحميل...</p></Card> : filtered.length === 0 ? (
@@ -210,7 +242,7 @@ export function CustomersPage() {
             <button onClick={() => { setError(''); setShowAdd(true); }} className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-br from-gold-400 to-gold-600 text-ink-950 font-semibold text-sm shadow-glow-gold active:scale-95 transition-transform"><UserPlus className="w-4 h-4" /> إضافة عميل</button>
           </Card>
         ) : <div className="space-y-3">{filtered.map((c, i) => (
-          <Card key={c.id} onClick={() => navigate(`/customers/${c.id}`)} className="p-4 animate-slide-up">
+          <Card key={c.id} onClick={() => navigate(`/customers/${c.id}`)} className="p-4 animate-slide-up border border-white/10 hover:border-gold-500/25 transition-colors">
             <div className="flex items-start gap-3" style={{ animationDelay: `${i * 50}ms` }}>
               <div className="w-11 h-11 rounded-xl bg-gold-500/10 flex items-center justify-center flex-shrink-0"><Users className="w-5 h-5 text-gold-400" /></div>
               <div className="flex-1 min-w-0">
@@ -221,7 +253,7 @@ export function CustomersPage() {
                   <div className="rounded-lg bg-white/5 py-1.5"><p className="text-[10px] text-slate-500">المدفوع</p><p className="text-xs font-bold text-slate-200 tabular-nums">{formatSAR(c.totalPaid)}</p></div>
                   <div className="rounded-lg bg-receivable/5 py-1.5"><p className="text-[10px] text-slate-500">المتبقي</p><p className="text-xs font-bold text-receivable tabular-nums">{formatSAR(c.totalRemaining)}</p></div>
                 </div>
-                <div className="flex items-center gap-2 mt-2 text-xs text-slate-500"><span>{c.jobsCount} عمل</span></div>
+                <div className="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-white/5 text-xs text-slate-400"><span className="flex items-center gap-1"><BriefcaseBusiness className="w-3.5 h-3.5" /> {c.jobsCount} عمل</span><span className="flex items-center gap-1 text-gold-300 font-semibold">عرض ملف العميل <ChevronLeft className="w-4 h-4" /></span></div>
               </div>
             </div>
           </Card>
