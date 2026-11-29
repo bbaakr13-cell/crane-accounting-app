@@ -87,13 +87,38 @@ export function CustomerVipCard({ customerId, customerName, customerPhone = '', 
 
   async function makePdf() {
     if (!previewRef.current) throw new Error('لا توجد بطاقة جاهزة');
-    const canvas = await html2canvas(previewRef.current, {
-      scale: 2.5, backgroundColor: '#071527', useCORS: true,
-      onclone(doc) { /* export-only content retains current stamp state */ void doc; },
+    // Render the card at a stable design width, not at the narrow phone width.
+    // Its natural height is measured after layout so the last line cannot be cropped.
+    const element = previewRef.current;
+    const canvas = await html2canvas(element, {
+      scale: 2,
+      backgroundColor: '#fcfaf5',
+      useCORS: true,
+      scrollX: 0,
+      scrollY: -window.scrollY,
+      windowWidth: 720,
+      onclone(doc) {
+        const clone = doc.getElementById('bakr-vip-export-card');
+        if (clone) {
+          clone.style.width = '560px';
+          clone.style.maxWidth = '560px';
+          clone.style.height = 'auto';
+          clone.style.maxHeight = 'none';
+          clone.style.overflow = 'visible';
+          clone.style.boxShadow = 'none';
+          clone.style.margin = '0';
+        }
+      },
     });
-    const png = canvas.toDataURL('image/png');
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [105, 148], compress: true });
-    pdf.addImage(png, 'PNG', 0, 0, 105, 148, undefined, 'FAST');
+    if (!canvas.width || !canvas.height) throw new Error('تعذر تصوير البطاقة');
+    const image = canvas.toDataURL('image/png');
+    const pdfWidth = 112;
+    const padding = 3;
+    const imageW = pdfWidth - padding * 2;
+    const imageH = imageW * canvas.height / canvas.width;
+    const pdfHeight = imageH + padding * 2;
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pdfWidth, pdfHeight], compress: true });
+    pdf.addImage(image, 'PNG', padding, padding, imageW, imageH, undefined, 'FAST');
     return pdf;
   }
   // A single user action prepares a PDF and its explanatory caption.
@@ -143,33 +168,78 @@ export function CustomerVipCard({ customerId, customerName, customerPhone = '', 
   return (
     <section dir="rtl" className="my-5 space-y-3">
       <div className="flex items-center gap-2 text-amber-300 text-base font-bold"><Crown size={20} /> بطاقة الولاء الرقمية • BAKR PRO VIP</div>
-      <div ref={previewRef} style={{ width: '100%', aspectRatio: '105 / 148', color: '#fff', background: 'radial-gradient(circle at top right,#18365b 0%,#071527 52%,#06101f 100%)', border: '3px solid #d7a948', borderRadius: 24, boxSizing: 'border-box', position: 'relative', overflow: 'hidden', padding: '6% 6% 5%', fontFamily: 'Arial, sans-serif', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', textAlign: 'center' }}>
-        <div>
-          <div style={{ fontSize: 28, lineHeight: 1.1, fontWeight: 900, direction: 'ltr', color: '#f2c76e', letterSpacing: 1.5 }}>BAKR PRO</div>
-          <div style={{ fontSize: 12, color: '#dbe6f3', marginTop: 5 }}>إدارة حسابات الكرينات</div>
-          <div style={{ fontSize: 22, lineHeight: 1.4, fontWeight: 900, color: '#f1c66c', marginTop: 16 }}>بطاقة الولاء الرقمية</div>
-          <div style={{ margin: '7px auto 0', display: 'inline-block', borderRadius: 50, color: '#0b172b', background: 'linear-gradient(110deg,#f5d98f,#d99e31)', padding: '6px 22px', fontWeight: 900, letterSpacing: 1 }}>♛ VIP GOLD</div>
+      {/* The approved navy/cream/gold preview; no forced aspect ratio or fixed height. */}
+      <div
+        id="bakr-vip-export-card"
+        ref={previewRef}
+        dir="rtl"
+        style={{
+          width: '100%', maxWidth: 560, margin: '0 auto', color: '#17263a',
+          background: '#fcfaf5', border: '1px solid #d6c29a', borderRadius: 22,
+          boxSizing: 'border-box', overflow: 'hidden', fontFamily: 'Arial, sans-serif',
+          lineHeight: 1.55, overflowWrap: 'anywhere', boxShadow: '0 8px 25px #00000024',
+        }}
+      >
+        <div style={{ background: '#101f32', color: '#fff', padding: '22px 22px 20px', borderBottom: '4px solid #c8a365' }}>
+          <div dir="ltr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 20 }}>
+            <div style={{ textAlign: 'left' }}>
+              <div style={{ fontSize: 24, lineHeight: 1.1, fontWeight: 900, letterSpacing: 1.2 }}>
+                BAKR <span style={{ color: '#d9b879' }}>PRO</span>
+              </div>
+              <div style={{ color: '#b4c2d2', fontSize: 9, letterSpacing: 2.1, marginTop: 5 }}>CUSTOMER PRIVILEGES</div>
+            </div>
+            <div style={{ color: '#e8cf9c', border: '1px solid #9c8052', borderRadius: 6, padding: '5px 10px', fontSize: 12, fontWeight: 800, letterSpacing: 1.1, whiteSpace: 'nowrap' }}>VIP GOLD</div>
+          </div>
+          <div style={{ fontSize: 13, color: '#d9b879', fontWeight: 700 }}>بطاقة الولاء الرقمية</div>
+          <div style={{ marginTop: 5, color: '#bac8d7', fontSize: 12 }}>العميل المميز</div>
+          <div style={{ marginTop: 1, fontSize: 29, fontWeight: 900, lineHeight: 1.35, wordBreak: 'break-word' }}>{customerName}</div>
+          <div style={{ color: '#c6d1dd', fontSize: 12, marginTop: 9 }}>تأجير كرينات وبوم ترك</div>
         </div>
-        <div style={{ marginTop: 10, border: '1px solid #d7a948', borderRadius: 50, padding: '10px 8px', fontSize: 15 }}><span style={{ color: '#cbd5e1' }}>اسم العميل: </span><strong style={{ color: '#f5d98f' }}>{customerName}</strong></div>
-        <div style={{ marginTop: 12 }}>
-          <div style={{ fontWeight: 800, fontSize: 17, marginBottom: 12 }}>تقدّم الأختام</div>
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(card.target, 5)},minmax(0,1fr))`, gap: 6 }}>
+        <div style={{ padding: '19px 20px 17px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div>
+              <div style={{ fontSize: 17, color: '#17263a', fontWeight: 900 }}>رصيد الأختام</div>
+              <div style={{ fontSize: 11, color: '#687383', marginTop: 2 }}>كل خدمة معتمدة تقرّبك من مكافأتك</div>
+            </div>
+            <div dir="ltr" style={{ fontSize: 16, color: '#657283', whiteSpace: 'nowrap', fontWeight: 700 }}>
+              <span style={{ color: '#17263a', fontWeight: 900, fontSize: 29 }}>{progress}</span> / {card.target}
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 9, marginTop: 16 }}>
             {Array.from({ length: card.target }, (_, i) => {
               const earned = i < progress;
-              return <div key={i} style={{ aspectRatio: '1/1', borderRadius: 12, padding: 4, background: earned ? '#f4d78f' : '#e9edf3', border: `2px solid ${earned ? '#ffdf8f' : '#c5a158'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', boxShadow: earned ? '0 0 12px #edbb6280' : 'none' }}>
-                <img src={iconImage} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain', filter: earned ? 'none' : 'grayscale(0.3)', opacity: earned ? 1 : .72 }} />
-                {earned && <span style={{ position: 'absolute', top: 2, right: 2, background: '#134e39', color: '#fff', borderRadius: 20, fontSize: 12, width: 17, height: 17, display: 'grid', placeItems: 'center' }}>✓</span>}
-              </div>;
+              return (
+                <div key={i} style={{ minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+                  <div style={{ width: '100%', maxWidth: 90, aspectRatio: '1 / 1', borderRadius: '50%', background: earned ? '#f3e8cf' : '#f0f1ef', border: earned ? '2px solid #b18a49' : '1px dashed #9da8b0', boxSizing: 'border-box', position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 7 }}>
+                    <img src={iconImage} alt="كرين" style={{ display: 'block', width: '100%', height: '75%', objectFit: 'contain', opacity: earned ? 1 : .23, filter: earned ? 'none' : 'grayscale(1)' }} />
+                    {earned && <span style={{ position: 'absolute', bottom: 0, left: 0, background: '#1e6451', color: '#fff', border: '2px solid #fcfaf5', borderRadius: '50%', width: 21, height: 21, lineHeight: '17px', textAlign: 'center', fontSize: 12, fontWeight: 900 }}>✓</span>}
+                  </div>
+                  <span style={{ color: earned ? '#79602f' : '#727e89', fontSize: 10, fontWeight: earned ? 800 : 400 }}>{earned ? 'مكتمل' : `ختم ${i + 1}`}</span>
+                </div>
+              );
             })}
           </div>
-          <div style={{ marginTop: 12, fontSize: 24, fontWeight: 900, color: '#f5d98f', direction: 'ltr' }}>{progress} / {card.target}</div>
+          <div style={{ height: 5, borderRadius: 6, background: '#e2e2df', marginTop: 15 }}>
+            <div style={{ height: '100%', width: `${Math.min(100, (progress / card.target) * 100)}%`, background: '#b18a49', borderRadius: 6 }} />
+          </div>
+          <div style={{ color: '#425368', fontSize: 12, fontWeight: 700, marginTop: 7 }}>
+            {progress >= card.target ? 'اكتملت الأختام — المكافأة حسب شروط البطاقة' : `متبقي ${card.target - progress} من الأختام للحصول على المكافأة`}
+          </div>
+          <div style={{ marginTop: 19, background: '#f1e7d3', border: '1px solid #d1b47b', borderRadius: 12, padding: '15px 15px 13px' }}>
+            <div style={{ fontSize: 11, color: '#765b2d', fontWeight: 800 }}>مكافأة العضوية</div>
+            <div style={{ fontSize: 28, fontWeight: 900, color: '#17263a', lineHeight: 1.3, marginTop: 4 }}>{reward}</div>
+            <div style={{ fontSize: 12, color: '#5f533e', marginTop: 7 }}>عند اكتمال الأختام وفق الشروط المحددة</div>
+            {card.rewardNote.trim() && card.rewardType !== 'gift' && <div style={{ fontSize: 11, color: '#5f533e', marginTop: 5 }}>{card.rewardNote.trim()}</div>}
+          </div>
+          <div style={{ marginTop: 16, fontSize: 11, lineHeight: 1.65, color: '#4f5c6b' }}>
+            <div style={{ color: '#24364a', fontWeight: 800, fontSize: 12, marginBottom: 4 }}>شروط الاستفادة</div>
+            <div>يُضاف ختم لكل عملية تأجير مؤهلة ومكتملة ومعتمدة. تخضع المكافأة لاعتماد صاحب الخدمة.</div>
+          </div>
         </div>
-        <div style={{ marginTop: 12, border: '1px solid #cda34f', borderRadius: 16, padding: '12px 8px', background: '#0e1e31' }}>
-          <div style={{ color: '#f3d58d', fontWeight: 900, fontSize: 16 }}>🎁 المكافأة الخاصة بك</div>
-          <div style={{ fontSize: 19, fontWeight: 900, marginTop: 4 }}>{reward}</div>
-          <div style={{ color: '#cbd5e1', fontSize: 11, marginTop: 5 }}>تُطبق عند اكتمال الأختام ووفق الشروط المحددة</div>
+        <div style={{ background: '#101f32', color: '#e8cf9c', padding: '12px 16px', textAlign: 'center', fontSize: 11, lineHeight: 1.6 }}>
+          <div style={{ color: '#fff', fontWeight: 700 }}>شكراً لثقتكم بنا</div>
+          <div style={{ marginTop: 2 }}>خميس مشيط · أبها · عسير والمناطق المجاورة</div>
         </div>
-        <div style={{ marginTop: 12, fontSize: 11, color: '#cbd5e1', lineHeight: 1.6 }}>ختم لكل عملية تأجير مؤهلة ومعتمدة • خميس مشيط – أبها – عسير</div>
       </div>
       <div className="p-4 rounded-2xl border border-amber-400/25 bg-[#0a1728] space-y-3">
         <div className="text-sm font-bold text-white flex gap-2 items-center"><ShieldCheck size={17} className="text-amber-300" /> إدارة البطاقة — للمدير فقط</div>
