@@ -91,9 +91,9 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
           npm install \
-            @capacitor/core@latest \
-            @capacitor/cli@latest \
-            @capacitor/android@latest
+            @capacitor/core@^8 \
+            @capacitor/cli@^8 \
+            @capacitor/android@^8
 
       - name: Create Capacitor config
         working-directory: ${{ steps.project.outputs.dir }}
