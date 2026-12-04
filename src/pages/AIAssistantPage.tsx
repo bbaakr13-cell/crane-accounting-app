@@ -74,6 +74,7 @@ function downloadReport(report:Report){
 export function AIAssistantPage(){
  const navigate=useNavigate();
  const [input,setInput]=useState(''),[listening,setListening]=useState(false),[voiceEnabled,setVoiceEnabled]=useState(false),[busy,setBusy]=useState(false);
+ const [speechNotice,setSpeechNotice]=useState('');
  const [totals,setTotals]=useState<DashboardTotals>({totalIncome:0,totalExpenses:0,netProfit:0,receivables:0});
  const [transactionCount,setTransactionCount]=useState(0);
  const [drivers,setDrivers]=useState<Driver[]>([]),[expenses,setExpenses]=useState<ExpenseRecord[]>([]),[equipmentDocs,setEquipmentDocs]=useState<EquipmentFile[]>([]);
@@ -117,7 +118,64 @@ export function AIAssistantPage(){
  }
  function speak(text:string){if(!voiceEnabled||!('speechSynthesis'in window))return;try{window.speechSynthesis.cancel();const a=new SpeechSynthesisUtterance(text);a.lang='ar-SA';a.rate=.95;window.speechSynthesis.speak(a)}catch{}}
  function sendMessage(v?:string){const text=(v??input).trim();if(!text)return;const r=getAnswer(text),now=Date.now();setMessages(old=>[...old,{id:now,type:'user',text},{id:now+1,type:'ai',text:r.text,action:r.action}]);if(r.report)setReport(r.report);else setReport(null);setInput('');speak(r.text)}
- async function startVoice(){if(listening){try{await SpeechRecognition.stop()}catch{}setListening(false);return}try{const a=await SpeechRecognition.available();if(!a.available){alert('التعرف الصوتي غير متاح على هذا الجهاز.');return}const p=await SpeechRecognition.checkPermissions();if((p as any).microphone!=='granted'&&(p as any).speechRecognition!=='granted'){const req=await SpeechRecognition.requestPermissions();if((req as any).microphone!=='granted'&&(req as any).speechRecognition!=='granted'){alert('فعّل إذن الميكروفون أولاً.');return}}setListening(true);const result=await SpeechRecognition.start({language:'ar-SA',maxResults:3,partialResults:false,popup:true,prompt:'تكلم مع BAKR AI PRO'});setListening(false);const v=result.matches?.[0]?.trim();if(v)sendMessage(v)}catch(e){console.error(e);setListening(false);alert('تعذّر تشغيل التعرف الصوتي. راجع إذن الميكروفون.')}}
+ // Speech recognition is deliberately offline-only: never fall back to Google's online popup.
+ async function startVoice(){
+  if(listening){
+   try { await SpeechRecognition.stop(); } catch(e){ console.warn('Voice stop:',e); }
+   setListening(false);
+   return;
+  }
+  setSpeechNotice('');
+  try {
+   const service = await SpeechRecognition.available();
+   if(!service.available){
+    setSpeechNotice('خدمة التعرف على الكلام غير متاحة في هذا الجوال. تقدر تستخدم الكتابة.');
+    return;
+   }
+   // This API is supplied in the supported v8 plugin releases. Check at runtime as well,
+   // so older native installations don't accidentally fall back to an online recognizer.
+   const recognizer = SpeechRecognition as typeof SpeechRecognition & {
+    isOnDeviceRecognitionAvailable?: (options?: {language?:string})=>Promise<{available:boolean}>;
+   };
+   if(typeof recognizer.isOnDeviceRecognitionAvailable !== 'function'){
+    setSpeechNotice('نسخة التعرف الصوتي المثبتة لا تدعم فحص العمل بدون إنترنت. حدّث APK إلى النسخة الجديدة.');
+    return;
+   }
+   const local = await recognizer.isOnDeviceRecognitionAvailable({language:'ar-SA'});
+   if(!local.available){
+    setSpeechNotice('العربية غير متاحة للتعرف الصوتي المحلي حالياً. جرّب تنزيل حزمة العربية من إعدادات التعرف على الكلام في الجوال. الكتابة تعمل بدون نت.');
+    return;
+   }
+   const permission = await SpeechRecognition.checkPermissions();
+   if((permission as any).microphone!=='granted'&&(permission as any).speechRecognition!=='granted'){
+    const requested = await SpeechRecognition.requestPermissions();
+    if((requested as any).microphone!=='granted'&&(requested as any).speechRecognition!=='granted'){
+     setSpeechNotice('اسمح للتطبيق باستخدام الميكروفون من إعدادات أندرويد أولاً.');
+     return;
+    }
+   }
+   setListening(true);
+   const result = await SpeechRecognition.start({
+    language:'ar-SA',
+    maxResults:3,
+    partialResults:false,
+    popup:false,
+    useOnDeviceRecognition:true,
+   });
+   const transcript = result.matches?.[0]?.trim() || '';
+   if(transcript){
+    setInput(transcript); // User can inspect and send the command manually.
+    setSpeechNotice('تم تحويل الكلام إلى نص محلياً. راجع الأمر ثم اضغط إرسال.');
+   }else{
+    setSpeechNotice('لم يصل نص واضح من الميكروفون. حاول مرة ثانية، أو اكتب الأمر.');
+   }
+  }catch(e){
+   console.error('BAKR AI offline voice error:',e);
+   setSpeechNotice('تعذّر التعرف الصوتي المحلي. تأكد من توفر حزمة العربية على الجهاز وإذن الميكروفون، ثم جرّب مجدداً.');
+  }finally{
+   setListening(false);
+  }
+ }
  async function runAction(action?:MessageAction){if(!action||busy)return;if('route'in action){navigate(action.route);return}if(action.kind==='invoice'){if(!window.confirm(`تعبئة مسودة الفاتورة للعميل ${action.draft.customer} بتاريخ ${displayDate(action.draft.date||dateISO())}؟`))return;mergeInvoice(action.draft);navigate('/work-invoice');return}
  if(action.kind==='advance'){
   const d=action.draft;if(!window.confirm(`تأكيد تسجيل سلفة؟\nالسائق: ${d.driverName}\nالمبلغ: ${sar(d.amount)}\nتاريخ العملية: ${displayDate(d.date)}`))return;
@@ -143,7 +201,7 @@ export function AIAssistantPage(){
    <div className="p-4 min-h-[320px] max-h-[470px] overflow-y-auto space-y-3">{messages.map(m=><div key={m.id} className={`flex ${m.type==='user'?'justify-start':'justify-end'}`}><div className={`max-w-[91%] rounded-2xl px-4 py-3 text-xs leading-6 whitespace-pre-line ${m.type==='user'?'bg-amber-500 text-[#122135] font-medium':'bg-white/5 border border-white/10 text-slate-100'}`}>{m.type==='ai'&&<div className="flex items-center gap-2 text-amber-300 text-[10px] font-black mb-1"><Bot className="w-4 h-4"/> BAKR AI PRO</div>}{m.text}{m.type==='ai'&&m.action&&<button disabled={busy} onClick={()=>void runAction(m.action)} className="w-full mt-3 rounded-xl min-h-11 px-3 bg-amber-400/15 border border-amber-400/30 text-amber-200 font-black text-xs flex items-center justify-center gap-2 disabled:opacity-40">{'route'in m.action?<ExternalLink className="w-4 h-4"/>:<Check className="w-4 h-4"/>}{m.action.label}</button>}</div></div>)}</div>
    {report&&<div className="mx-4 mb-3 p-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5"><div className="flex justify-between items-center gap-2"><div><p className="text-sm font-bold text-white">{report.title}</p><p className="text-xs text-slate-400">{report.subtitle}</p></div><button onClick={()=>downloadReport(report)} className="flex items-center gap-1 text-xs text-emerald-200 rounded-lg border border-emerald-500/30 px-3 py-2"><Download className="w-4 h-4"/> حفظ التقرير</button></div><p className="text-[10px] text-slate-400 mt-2">يُحفظ كنص عربي قابل للمشاركة؛ إصدار PDF احترافي يحتاج ربط مولد PDF الخاص بالتطبيق.</p></div>}
    <div className="flex gap-2 overflow-x-auto px-3 pb-3">{quick.map(q=><button key={q} onClick={()=>{setInput(q);}} className="shrink-0 px-3 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200">{q}</button>)}</div>
-   <div className="p-3 border-t border-white/10">{listening&&<p className="mb-2 text-xs text-red-300 text-center">🎙️ أسمعك الآن</p>}<div className="flex items-center gap-2"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')sendMessage()}} placeholder="مثال: سجل سلفة محمد 70 ريال بتاريخ 15/11/2026" className="min-w-0 flex-1 h-12 rounded-xl bg-white/5 border border-white/10 text-slate-100 text-xs px-3 focus:outline-none focus:border-amber-400/40"/><button onClick={()=>void startVoice()} className={`w-12 h-12 rounded-xl flex items-center justify-center border ${listening?'bg-red-500/15 border-red-400/30':'bg-white/5 border-white/10'}`}>{listening?<MicOff className="w-5 h-5 text-red-300"/>:<Mic className="w-5 h-5 text-amber-300"/>}</button><button disabled={!input.trim()} onClick={()=>sendMessage()} className="w-12 h-12 rounded-xl bg-amber-500 disabled:opacity-40 flex items-center justify-center"><Send className="w-5 h-5 text-[#0b1727]"/></button></div><div className="text-[10px] text-slate-500 text-center mt-3 flex items-center justify-center gap-1"><CalendarDays className="w-3.5 h-3.5"/> تاريخ العملية يختلف عن وقت حفظها • لا تعديل مالي دون تأكيد</div></div>
+   <div className="p-3 border-t border-white/10">{listening&&<p className="mb-2 text-xs text-red-300 text-center">🎙️ أسمعك الآن — تعرّف محلي فقط</p>}{speechNotice&&<p role="status" className="mb-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 text-center">{speechNotice}</p>}<div className="flex items-center gap-2"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')sendMessage()}} placeholder="مثال: سجل سلفة محمد 70 ريال بتاريخ 15/11/2026" className="min-w-0 flex-1 h-12 rounded-xl bg-white/5 border border-white/10 text-slate-100 text-xs px-3 focus:outline-none focus:border-amber-400/40"/><button type="button" onClick={()=>void startVoice()} aria-label={listening?'إيقاف التعرف الصوتي':'بدء التعرف الصوتي بدون إنترنت'} className={`w-12 h-12 rounded-xl flex items-center justify-center border ${listening?'bg-red-500/15 border-red-400/30':'bg-white/5 border-white/10'}`}>{listening?<MicOff className="w-5 h-5 text-red-300"/>:<Mic className="w-5 h-5 text-amber-300"/>}</button><button disabled={!input.trim()} onClick={()=>sendMessage()} className="w-12 h-12 rounded-xl bg-amber-500 disabled:opacity-40 flex items-center justify-center"><Send className="w-5 h-5 text-[#0b1727]"/></button></div><div className="text-[10px] text-slate-500 text-center mt-3 flex items-center justify-center gap-1"><CalendarDays className="w-3.5 h-3.5"/> تاريخ العملية يختلف عن وقت حفظها • لا تعديل مالي دون تأكيد</div></div>
   </section>
  </div></AppLayout>
 }
