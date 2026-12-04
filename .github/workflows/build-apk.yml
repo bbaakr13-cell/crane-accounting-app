@@ -60,20 +60,25 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         run: npm install
 
-      - name: Install Capacitor app libraries
+      - name: Install compatible Capacitor 8 libraries
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
+          # Install the entire Capacitor 8 family in ONE npm command.
+          # Otherwise unversioned plugins can upgrade core to v9 and cause ERESOLVE.
           npm install \
             jspdf \
             html2canvas \
-            @capacitor/filesystem \
-            @capacitor/share \
-            @capacitor/local-notifications@^8.0.0 \
-            @capacitor/app \
+            '@capacitor/core@^8' \
+            '@capacitor/cli@^8' \
+            '@capacitor/android@^8' \
+            '@capacitor/filesystem@^8' \
+            '@capacitor/share@^8' \
+            '@capacitor/local-notifications@^8' \
+            '@capacitor/app@^8' \
             @aparajita/capacitor-biometric-auth \
-            @capgo/capacitor-social-login \
-            @capgo/capacitor-speech-recognition \
-            @capgo/capacitor-contacts@^8.1.0
+            '@capgo/capacitor-social-login@^8' \
+            '@capgo/capacitor-speech-recognition@^8' \
+            '@capgo/capacitor-contacts@^8.1.0'
 
       - name: Fix fetchEquipment export
         working-directory: ${{ steps.project.outputs.dir }}
@@ -87,13 +92,10 @@ jobs:
           VITE_RECOVERY_SUPABASE_KEY: ${{ secrets.VITE_RECOVERY_SUPABASE_KEY }}
         run: npm run build
 
-      - name: Install Capacitor
+      - name: Verify Capacitor version
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          npm install \
-            @capacitor/core@^8 \
-            @capacitor/cli@^8 \
-            @capacitor/android@^8
+          node -e "for (const name of ['@capacitor/core','@capacitor/cli','@capacitor/android','@capacitor/app','@capacitor/filesystem','@capacitor/share','@capacitor/local-notifications','@capgo/capacitor-contacts','@capgo/capacitor-social-login','@capgo/capacitor-speech-recognition']) { const v=require(name+'/package.json').version; console.log(name, v); if (v.split('.')[0] !== '8') { console.error('Expected v8:',name); process.exitCode=1; }}"
 
       - name: Create Capacitor config
         working-directory: ${{ steps.project.outputs.dir }}
