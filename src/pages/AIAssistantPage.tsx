@@ -32,8 +32,8 @@ type EquipmentFile = { id:string;name:string;brand:string;capacity:string;model:
 type WorkInvoiceDraft = { customer?:string;invoiceNo?:string;date?:string;description?:string;qty?:string;unitPrice?:string;receivedBy?:string;salesman?:string };
 type AdvanceDraft = {driverId:number;driverName:string;equipmentName:string;amount:number;date:string;note:string;requestId:string};
 type TripDraft={equipmentId:string;equipmentName:string;date:string;amount:number;description:string;customerName:string;requestId:string};
-type MessageAction = {label:string;route:string} | {label:string;kind:'editAdvance';draft:{id:number;driverId:string;driverName:string;oldAmount:number;newAmount:number;oldDate:string;newDate:string}} | {label:string;kind:'invoice';draft:WorkInvoiceDraft} | {label:string;kind:'advance';draft:AdvanceDraft} | {label:string;kind:'trip';draft:TripDraft};
-type Message = {id:number;type:'user'|'ai';text:string;action?:MessageAction;report?:Report};
+type MessageAction = {label:string;route:string} | {label:string;kind:'editAdvanceForm';draft:{id:number;driverId:string;driverName:string;oldAmount:number;oldDate:string}} | {label:string;kind:'editAdvance';draft:{id:number;driverId:string;driverName:string;oldAmount:number;newAmount:number;oldDate:string;newDate:string}} | {label:string;kind:'invoice';draft:WorkInvoiceDraft} | {label:string;kind:'advance';draft:AdvanceDraft} | {label:string;kind:'trip';draft:TripDraft};
+type Message = {id:number;type:'user'|'ai';text:string;action?:MessageAction;report?:Report;advanceChoices?:{id:number;driverId:string;driverName:string;oldAmount:number;oldDate:string}[]};
 type Range = {from:string;to:string};
 type Report = {title:string;subtitle:string;lines:string[];total?:number};
 
@@ -205,6 +205,20 @@ function invoiceReply(d:WorkInvoiceDraft):{text:string;action?:MessageAction}{
  if(field==='unitPrice')return{text:`🧾 العميل: ${d.customer}\nالعمل: ${d.description}\nكم المبلغ بالريال؟`};
  return{text:`🧾 مسودة الفاتورة جاهزة للمراجعة\nالعميل: ${d.customer}\nالعمل: ${d.description}\nالإجمالي: ${sar(Number(d.unitPrice))}\nالتاريخ: ${displayDate(d.date||dateISO())}\n\nتقدر تقول «غيّر المبلغ إلى 4500» أو «غيّر اسم العميل إلى أحمد» قبل التأكيد.`,action:{label:'تأكيد وفتح فاتورة العمل',kind:'invoice',draft:d}};
 }
+// For corrections, read the NEW amount after «إلى / إلى مبلغ / خله» first.
+// Never confuse the old amount in «من 50 إلى 70» with the corrected amount.
+function correctionAmount(raw:string):number|null{
+ const t=ascii(raw).replace(/,/g,'');
+ const after=t.match(/(?:الى|إلى|تصير|يصير|خله|خليها|خلي|بدلها|بدلا من|الجديد|الصحيح)\s*(?:مبلغ|بمبلغ|قدرها|هو|هي|بـ|ب)?\s*([^،,.\n]+)/i);
+ if(after){
+  const v=after[1].trim();
+  const a=parseAmount(`سلفة ${v}`);
+  if(a!==null&&Number.isFinite(a)&&a>0)return a;
+  const n=v.match(/^(\d+(?:\.\d+)?)/);
+  if(n)return Number(n[1]);
+ }
+ return parseAmount(raw);
+}
 function findEditableAdvance(records:ExpenseRecord[],driver:Driver){
  return records.filter(r=>recordMatchesDriver(r,driver)&&isAdvance(r))
  .sort((a,b)=>String(b.createdAt||b.date).localeCompare(String(a.createdAt||a.date)) || Number(b.id)-Number(a.id));
@@ -352,8 +366,8 @@ export function AIAssistantPage(){
  function sendMessage(v?:string){
   const text=(v??input).trim();if(!text)return;
   const n=norm(text),now=Date.now();
-  const addConversation=(answer:{text:string;action?:MessageAction;report?:Report})=>{
-   setMessages(old=>[...old,{id:now,type:'user',text},{id:now+1,type:'ai',text:answer.text,action:answer.action,report:answer.report}]);
+  const addConversation=(answer:{text:string;action?:MessageAction;report?:Report;advanceChoices?:Message['advanceChoices']})=>{
+   setMessages(old=>[...old,{id:now,type:'user',text},{id:now+1,type:'ai',text:answer.text,action:answer.action,report:answer.report,advanceChoices:answer.advanceChoices}]);
    setSpeechNotice('');setInput('');speak(answer.text);
   };
   const newInvoice=/(?:فاتور|فاتره)/.test(n) && /(اعمل|سوي|سو|طلع|جهز|ابغ|انشئ|فاتور)/.test(n) && !/(?:كشف|عرض فاتوره قديمه)/.test(n);
@@ -383,22 +397,41 @@ export function AIAssistantPage(){
     setInvoiceDraft(draft);setPendingCommand(null);
     addConversation(invoiceReply(draft));return;
   }
-  // Driver advance corrections must be resolved to an existing record by ID, not new records.
-  if(/(?:عدل|عدّل|صحح|تصحيح|غير|غيّر)/.test(n) && /(?:سلفه|سلفة|سحب)/.test(n)){
+  // Historical advances: search actual records, filter by date and select the exact entry.
+  // Do not silently choose the latest record when the request refers to an old entry.
+  const advanceEditIntent=/(?:عدل|عدّل|صحح|تصحيح|غير|غيّر|تعديل|ابحث|بحث|دور|اعرض|وريني|طلع)/.test(n)
+    && /(?:سلفه|سلفة|سلف|سحب|سحوبات)/.test(n);
+  if(advanceEditIntent){
    const driver=driverFor(text);
-   if(!driver){addConversation({text:'حدّد اسم السائق المسجل الذي تريد تعديل سلفته، مثلاً «عدّل آخر سلفة لمراد إلى 50 ريال».'});return;}
-   const candidates=findEditableAdvance(readArray<ExpenseRecord>(EXPENSE_KEY),driver);
-   if(!candidates.length){addConversation({text:`ما وجدت سلفة مسجلة للسائق ${driver.name} في سجل سلف السائقين. لا أستطيع تعديل سلفة غير موجودة.`});return;}
+   if(!driver){addConversation({text:'اذكر اسم السائق المحفوظ، مثلاً «اعرض سلف يوسف القديمة» أو «عدّل سلفة يوسف بتاريخ 10/10/2026».'});return;}
+   const all=findEditableAdvance(readArray<ExpenseRecord>(EXPENSE_KEY),driver);
+   if(!all.length){addConversation({text:`لا توجد سلف فردية محفوظة للسائق ${driver.name} في سجل المصروفات. السحوبات اليدوية الإجمالية لا تظهر هنا.`});return;}
+   const range=parseRange(text);
+   const explicitDate=/(?:بتاريخ|تاريخ|يوم)\s/.test(n) ? parseOperationDate(text) : null;
    const specific=ascii(text).match(/(?:رقم العمليه|رقم العملية|رقم الحركه|رقم الحركة)\s*[:#]?\s*(\d+)/);
-   const record=specific?candidates.find(r=>String(r.id)===specific[1]):candidates[0];
-   if(!record){addConversation({text:'رقم العملية غير موجود لهذا السائق. افتح كشف سلفه لمعرفة رقم العملية.'});return;}
-   const amount=parseAmount(text);
-   const hasDate=/(?:بتاريخ|التاريخ|تاريخ|يوم)\s/.test(n);
-   const targetDate=hasDate?parseOperationDate(text):record.date;
-   if((amount===null||amount<=0)&&!hasDate){addConversation({text:`آخر سلفة للسائق ${driver.name}: ${sar(record.amount)} بتاريخ ${displayDate(record.date)}. قل «عدّل آخر سلفة ل${driver.name} إلى 50 ريال» أو حدد رقم العملية.`});return;}
-   const newAmount=amount===null?Number(record.amount):amount;
-   if(!Number.isFinite(newAmount)||newAmount<=0||newAmount>1e6||!validDate(targetDate)){addConversation({text:'المبلغ أو التاريخ الجديد غير صحيح؛ لم أعدل السلفة.'});return;}
-   addConversation({text:`✏️ تصحيح سلفة موجودة — للمراجعة\nرقم العملية: ${record.id}\nالسائق: ${driver.name}\nالمبلغ السابق: ${sar(record.amount)}\nالمبلغ الصحيح: ${sar(newAmount)}\nالتاريخ السابق: ${displayDate(record.date)}\nالتاريخ الجديد: ${displayDate(targetDate)}\n\nسيتم تعديل نفس الحركة، وليس إضافة سلفة ثانية. تحقق من التسويات المقفلة قبل الاعتماد.`,action:{label:'تأكيد تعديل هذه السلفة',kind:'editAdvance',draft:{id:record.id,driverId:String(driver.id),driverName:driver.name,oldAmount:Number(record.amount),newAmount,oldDate:record.date,newDate:targetDate}}});return;
+   let found=all.filter(r=>!range||(r.date>=range.from&&r.date<=range.to));
+   if(explicitDate)found=found.filter(r=>r.date===explicitDate);
+   if(specific)found=found.filter(r=>String(r.id)===specific[1]);
+   if(!found.length){addConversation({text:`لم أجد سلفة للسائق ${driver.name} تطابق التاريخ أو رقم العملية المطلوب. جرب «اعرض سلف ${driver.name} القديمة» أو حدد فترة أخرى.`});return;}
+   // "آخر" is the only case where selecting the most recent advance automatically is appropriate.
+   const isLatest=/(?:اخر|آخر)\s+(?:سلفه|سلفة|سحب)/.test(n);
+   const correction=/(?:الى|إلى|تصير|يصير|خله|خليها)\s*(?:مبلغ)?\s*(?:\d|[\u0621-\u064a]+)/.test(n) ? correctionAmount(text) : null;
+   if(!specific&&!isLatest&&found.length>1){
+    const choices=found.slice(0,25).map(r=>({id:r.id,driverId:String(driver.id),driverName:driver.name,oldAmount:Number(r.amount),oldDate:r.date}));
+    addConversation({text:`🔎 وجدت ${found.length} سلفة للسائق ${driver.name}${range?` من ${displayDate(range.from)} إلى ${displayDate(range.to)}`:explicitDate?` بتاريخ ${displayDate(explicitDate)}`:''}.\nاختر العملية الصحيحة من القائمة أدناه ثم غيّر المبلغ أو التاريخ.\n${found.length>25?'أعرض أول 25 عملية فقط؛ حدد فترة أقصر لرؤية البقية.\n':''}لن يتم تغيير أي حركة حتى تؤكد التعديل.`,advanceChoices:choices});return;
+   }
+   const record=found[0];
+   const draft={id:record.id,driverId:String(driver.id),driverName:driver.name,oldAmount:Number(record.amount),oldDate:record.date};
+   const hasNewDate=/(?:غير التاريخ|غيّر التاريخ|عدل التاريخ|عدّل التاريخ|التاريخ الجديد)\s/.test(n);
+   const nextDate=hasNewDate?parseOperationDate(text):record.date;
+   if(correction===null&&!hasNewDate){
+    addConversation({text:`✏️ السلفة المحددة للسائق ${driver.name}\nرقم الحركة: ${record.id}\nالتاريخ: ${displayDate(record.date)}\nالمبلغ: ${sar(record.amount)}\nاضغط «تعديل هذه السلفة» لتغيير المبلغ أو التاريخ.`,action:{label:'تعديل هذه السلفة',kind:'editAdvanceForm',draft}});return;
+   }
+   const newAmount=correction===null?Number(record.amount):correction;
+   if(!Number.isFinite(newAmount)||newAmount<=0||newAmount>1000000||!validDate(nextDate)){
+    addConversation({text:'المبلغ أو التاريخ الجديد غير صالح؛ لم أعدل أي بيانات.'});return;
+   }
+   addConversation({text:`✏️ مراجعة تعديل سلفة قديمة\nالسائق: ${driver.name}\nرقم العملية: ${record.id}\nمن ${sar(record.amount)} إلى ${sar(newAmount)}\nالتاريخ: ${displayDate(record.date)} ← ${displayDate(nextDate)}\nسيتم تحديث نفس الحركة بعد تأكيدك.`,action:{label:'تأكيد تعديل السلفة',kind:'editAdvance',draft:{...draft,newAmount,newDate:nextDate}}});return;
   }
   const newIntent=/(فاتور|سلف|سحب|مشوار|كشف|حساب|تقرير|ملخص|تنبيه|ربح|مصروف)/.test(n);
   let question=text;
@@ -530,6 +563,22 @@ export function AIAssistantPage(){
   }finally{setVoiceStarting(false);if(voiceMode==='quick')setListening(false)}
  }
  async function runAction(action?:MessageAction){if(!action||busy)return;if('route'in action){navigate(action.route);return}if(action.kind==='invoice'){if(!window.confirm(`تعبئة مسودة الفاتورة للعميل ${action.draft.customer} بتاريخ ${displayDate(action.draft.date||dateISO())}؟`))return;mergeInvoice(action.draft);setInvoiceDraft(null);navigate('/work-invoice');return}
+ if(action.kind==='editAdvanceForm'){
+  const d=action.draft;
+  const latest=readArray<ExpenseRecord>(EXPENSE_KEY).find(r=>Number(r.id)===d.id&&recordMatchesDriver(r,{id:Number(d.driverId),name:d.driverName} as Driver));
+  if(!latest||!isAdvance(latest)||Number(latest.amount)!==d.oldAmount||latest.date!==d.oldDate){alert('تغيرت السلفة أو لم تعد موجودة. أعد طلب التعديل أولاً.');return;}
+  const amountText=window.prompt(`تعديل سلفة ${d.driverName}\nالمبلغ السابق: ${d.oldAmount} ريال\nاكتب المبلغ الصحيح:`,String(d.oldAmount));
+  if(amountText===null)return;
+  const newAmount=Number(ascii(amountText).replace(/,/g,'').trim());
+  if(!Number.isFinite(newAmount)||newAmount<=0||newAmount>1000000){alert('المبلغ غير صحيح، لم يتم تعديل السلفة.');return;}
+  const newDateInput=window.prompt('تاريخ السلفة بصيغة YYYY-MM-DD:',d.oldDate);
+  if(newDateInput===null)return;
+  const newDate=ascii(newDateInput).trim();
+  if(!validDate(newDate)){alert('التاريخ غير صحيح؛ لم يتم تعديل السلفة.');return;}
+  const now=Date.now();
+  setMessages(old=>[...old,{id:now,type:'ai',text:`✏️ راجع تصحيح سلفة ${d.driverName}\nرقم الحركة: ${d.id}\nالمبلغ قبل: ${sar(d.oldAmount)}\nالمبلغ بعد: ${sar(newAmount)}\nالتاريخ قبل: ${displayDate(d.oldDate)}\nالتاريخ بعد: ${displayDate(newDate)}\nاضغط تأكيد لتحديث نفس الحركة.`,action:{label:'تأكيد تعديل السلفة',kind:'editAdvance',draft:{id:d.id,driverId:d.driverId,driverName:d.driverName,oldAmount:d.oldAmount,newAmount,oldDate:d.oldDate,newDate}}}]);
+  return;
+ }
  if(action.kind==='editAdvance'){
   const d=action.draft;
   if(!window.confirm(`تعديل السلفة الموجودة رقم ${d.id} للسائق ${d.driverName}؟\nمن ${sar(d.oldAmount)} إلى ${sar(d.newAmount)}\nالتاريخ: ${displayDate(d.newDate)}\nلا يُنشأ سجل جديد.`))return;
@@ -538,7 +587,7 @@ export function AIAssistantPage(){
    const list=readArray<ExpenseRecord>(EXPENSE_KEY),idx=list.findIndex(r=>Number(r.id)===d.id && (String(r.driverId)===d.driverId || (!r.driverId && norm(r.driverName)===norm(d.driverName))));
    if(idx<0){alert('لم أجد الحركة الأصلية؛ لم يتم التعديل.');return;}
    const original=list[idx];
-   if(Number(original.amount)!==d.oldAmount||original.date!==d.oldDate){alert('تغيرت الحركة منذ إعداد التصحيح؛ أعد الطلب لتجنب الكتابة فوق تعديل آخر.');return;}
+   if(!isAdvance(original)||Number(original.amount)!==d.oldAmount||original.date!==d.oldDate){alert('تغيرت الحركة منذ إعداد التصحيح؛ أعد الطلب لتجنب الكتابة فوق تعديل آخر.');return;}
    const stamp=new Date().toISOString();
    const updated={...original,amount:d.newAmount,date:d.newDate,updatedAt:stamp};
    const next=[...list];next[idx]=updated;
@@ -580,7 +629,7 @@ export function AIAssistantPage(){
    setExpenses([...list,record]);const now=Date.now();setMessages(old=>[...old,{id:now,type:'ai',text:`✅ تم تسجيل سلفة ${sar(d.amount)} على ${actual.name} بتاريخ ${displayDate(d.date)} في سجل سلف السائقين.\nرقم العملية: ${id}`}]);
   }catch(err){console.error('AI advance save',err);alert('تعذر تسجيل السلفة. لم يتم تأكيد نجاح الحفظ.')}finally{setBusy(false)}
  }}
- const quick=['حساب يوسف','كشف حساب العميل أحمد من 01/11/2026 إلى 30/11/2026','كشف مشاوير هذا الشهر','سجل سلفة لسائق','سجل مشوار كرين بمبلغ','وش يحتاج انتباهي؟'];
+ const quick=['اعرض سلف يوسف القديمة','حساب يوسف','كشف حساب العميل أحمد من 01/11/2026 إلى 30/11/2026','كشف مشاوير هذا الشهر','تعديل سلفة سائق','سجل سلفة لسائق','سجل مشوار كرين بمبلغ','وش يحتاج انتباهي؟'];
  return <AppLayout><div dir="rtl" className="w-full pb-8">
   <section className="relative overflow-hidden rounded-[26px] p-5 mb-4 border border-amber-400/20" style={{background:'linear-gradient(135deg,#142c45,#0c1c30 65%,#081423)'}}>
    <div className="relative flex items-center gap-3"><div className="w-14 h-14 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-center justify-center"><Bot className="w-8 h-8 text-amber-300"/></div><div className="flex-1"><div className="flex items-center gap-2"><h1 className="text-[21px] font-black text-white">BAKR AI <span className="text-amber-300">PRO</span></h1><Sparkles className="w-4 h-4 text-amber-300"/></div><p className="text-[11px] text-slate-300 mt-1">مساعد الإدارة والحسابات والمشاوير</p><div className="text-[10px] text-emerald-300 mt-2 flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5"/> مراجعة قبل تسجيل أي عملية</div></div><button onClick={()=>void loadData()} className="w-10 h-10 rounded-xl bg-white/10 border border-white/10 flex items-center justify-center" aria-label="تحديث البيانات"><RefreshCw className="w-4 h-4 text-white"/></button></div>
@@ -589,7 +638,7 @@ export function AIAssistantPage(){
   <section className="grid grid-cols-3 gap-2 mb-4"><SmallStatus icon={Users} label="السائقون" value={drivers.length}/><SmallStatus icon={Wrench} label="ملفات المعدات" value={equipmentDocs.length}/><SmallStatus icon={AlertTriangle} label="تنبيهات الوثائق" value={alerts.length} warning={alerts.length>0}/></section>
   <section className="overflow-hidden rounded-[24px] border border-white/10 bg-[#081827]">
    <div className="flex items-center gap-3 p-4 border-b border-white/10"><div className="w-10 h-10 rounded-xl bg-amber-400/10 flex items-center justify-center"><Bot className="w-6 h-6 text-amber-300"/></div><div className="flex-1"><p className="font-black text-sm text-white">المحادثة الذكية</p><p className="text-[10px] text-slate-400">تكلم أو اكتب بالعربي وحدد تاريخ العملية</p></div><button onClick={()=>setVoiceEnabled(v=>!v)} className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center" aria-label="تشغيل أو إيقاف الرد الصوتي">{voiceEnabled?<Volume2 className="w-4 h-4 text-amber-300"/>:<VolumeX className="w-4 h-4 text-slate-400"/>}</button></div>
-   <div className="p-4 min-h-[320px] max-h-[470px] overflow-y-auto space-y-3">{messages.map(m=><div key={m.id} className={`flex ${m.type==='user'?'justify-start':'justify-end'}`}><div className={`max-w-[91%] rounded-2xl px-4 py-3 text-xs leading-6 whitespace-pre-line ${m.type==='user'?'bg-amber-500 text-[#122135] font-medium':'bg-white/5 border border-white/10 text-slate-100'}`}>{m.type==='ai'&&<div className="flex items-center gap-2 text-amber-300 text-[10px] font-black mb-1"><Bot className="w-4 h-4"/> BAKR AI PRO</div>}{m.text}{m.type==='ai'&&m.report&&<div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-white/10"><button type="button" disabled={pdfBusy} onClick={()=>void handlePdf(m.report!,'save')} className="flex-1 min-w-[105px] min-h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 text-blue-100 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Download className="w-4 h-4"/> حفظ PDF</button><button type="button" disabled={pdfBusy} onClick={()=>void handlePdf(m.report!,'share')} className="flex-1 min-w-[105px] min-h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Share2 className="w-4 h-4"/> مشاركة PDF</button></div>}{m.type==='ai'&&m.action&&<button disabled={busy} onClick={()=>void runAction(m.action)} className="w-full mt-3 rounded-xl min-h-11 px-3 bg-amber-400/15 border border-amber-400/30 text-amber-200 font-black text-xs flex items-center justify-center gap-2 disabled:opacity-40">{'route'in m.action?<ExternalLink className="w-4 h-4"/>:<Check className="w-4 h-4"/>}{m.action.label}</button>}</div></div>)}</div>
+   <div className="p-4 min-h-[320px] max-h-[470px] overflow-y-auto space-y-3">{messages.map(m=><div key={m.id} className={`flex ${m.type==='user'?'justify-start':'justify-end'}`}><div className={`max-w-[91%] rounded-2xl px-4 py-3 text-xs leading-6 whitespace-pre-line ${m.type==='user'?'bg-amber-500 text-[#122135] font-medium':'bg-white/5 border border-white/10 text-slate-100'}`}>{m.type==='ai'&&<div className="flex items-center gap-2 text-amber-300 text-[10px] font-black mb-1"><Bot className="w-4 h-4"/> BAKR AI PRO</div>}{m.text}{m.type==='ai'&&m.report&&<div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-white/10"><button type="button" disabled={pdfBusy} onClick={()=>void handlePdf(m.report!,'save')} className="flex-1 min-w-[105px] min-h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 text-blue-100 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Download className="w-4 h-4"/> حفظ PDF</button><button type="button" disabled={pdfBusy} onClick={()=>void handlePdf(m.report!,'share')} className="flex-1 min-w-[105px] min-h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Share2 className="w-4 h-4"/> مشاركة PDF</button></div>}{m.type==='ai'&&m.advanceChoices&&m.advanceChoices.length>0&&<div className="mt-3 space-y-2 max-h-64 overflow-y-auto rounded-xl border border-amber-500/20 p-2">{m.advanceChoices.map((c,i)=><button key={`${c.id}-${c.oldDate}-${i}`} type="button" disabled={busy} onClick={()=>void runAction({label:'تعديل هذه السلفة',kind:'editAdvanceForm',draft:c})} className="w-full rounded-lg bg-white/5 border border-white/10 hover:border-amber-400/40 p-2.5 text-right flex items-center justify-between gap-2 disabled:opacity-50"><span className="min-w-0"><span className="block text-amber-100 font-bold">{displayDate(c.oldDate)} — {sar(c.oldAmount)}</span><span className="block text-[10px] text-slate-400">رقم الحركة: {c.id}</span></span><span className="shrink-0 text-amber-300 font-black text-[11px]">تعديل ✎</span></button>)}</div>}{m.type==='ai'&&m.action&&<button disabled={busy} onClick={()=>void runAction(m.action)} className="w-full mt-3 rounded-xl min-h-11 px-3 bg-amber-400/15 border border-amber-400/30 text-amber-200 font-black text-xs flex items-center justify-center gap-2 disabled:opacity-40">{'route'in m.action?<ExternalLink className="w-4 h-4"/>:<Check className="w-4 h-4"/>}{m.action.label}</button>}</div></div>)}</div>
    {readError&&<div className="px-4 pb-2 text-xs text-amber-300">{readError}</div>}
    <div className="flex flex-wrap gap-2 px-3 pb-3">{quick.map(q=><button key={q} onClick={()=>{setInput(q);}} className="px-3 min-h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200">{q}</button>)}</div>
    <div className="p-3 border-t border-white/10">
