@@ -3,7 +3,7 @@ import {
   Volume2, VolumeX, Users, Wrench, FileText, AlertTriangle, ExternalLink,
   RefreshCw, CalendarDays, ShieldCheck, Check, X, Truck, Download, Share2, Loader2,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SpeechRecognition } from '@capgo/capacitor-speech-recognition';
 import { Capacitor } from '@capacitor/core';
@@ -214,6 +214,14 @@ export function AIAssistantPage(){
  const navigate=useNavigate();
  const [input,setInput]=useState(''),[listening,setListening]=useState(false),[voiceEnabled,setVoiceEnabled]=useState(false),[busy,setBusy]=useState(false);
  const [speechNotice,setSpeechNotice]=useState('');
+ const [voiceMode,setVoiceMode]=useState<'quick'|'long'>('quick');
+ const inputRef=useRef('');
+ const voiceBaseRef=useRef('');
+ const voiceActiveRef=useRef(false);
+ const voiceSessionRef=useRef(0);
+ const voiceListenerRef=useRef<{remove:()=>Promise<void>}|null>(null);
+ const [speechPartial,setSpeechPartial]=useState('');
+ const [voiceStarting,setVoiceStarting]=useState(false);
  const [totals,setTotals]=useState<DashboardTotals>({totalIncome:0,totalExpenses:0,netProfit:0,receivables:0});
  const [transactionCount,setTransactionCount]=useState(0);
  const [drivers,setDrivers]=useState<Driver[]>([]),[expenses,setExpenses]=useState<ExpenseRecord[]>([]),[equipmentDocs,setEquipmentDocs]=useState<EquipmentFile[]>([]);
@@ -223,6 +231,14 @@ export function AIAssistantPage(){
  const [invoiceDraft,setInvoiceDraft]=useState<WorkInvoiceDraft|null>(null);
  const [messages,setMessages]=useState<Message[]>(()=>{try{const v=JSON.parse(localStorage.getItem(AI_CHAT_KEY)||'[]');if(Array.isArray(v)&&v.length)return v}catch{}return [{id:1,type:'ai',text:'أهلاً بك في BAKR AI PRO 🏗️\nاطلب كشف سلف سائق من تاريخ إلى تاريخ، أو سجّل سلفة بتاريخ تختاره، أو جهز فاتورة عمل.\nأي تسجيل مالي لا يحدث إلا بموافقتك.'}];});
  useEffect(()=>{void loadData()},[]);
+ useEffect(()=>{inputRef.current=input},[input]);
+ useEffect(()=>()=>{
+  voiceActiveRef.current=false;
+  const h=voiceListenerRef.current;
+  voiceListenerRef.current=null;
+  if(h)void h.remove().catch(()=>{});
+  void SpeechRecognition.stop().catch(()=>{});
+ },[]);
  useEffect(()=>{try{localStorage.setItem(AI_CHAT_KEY,JSON.stringify(messages.slice(-65)))}catch{}},[messages]);
  async function loadData(){
   const results=await Promise.allSettled([fetchDashboardTotals(),fetchAllTransactions(),fetchJobs(),fetchExpenses(),fetchEquipment()]);
@@ -413,51 +429,105 @@ export function AIAssistantPage(){
   }catch(e){console.error('BAKR AI PDF ERROR',e);setSpeechNotice('تعذّر إنشاء أو حفظ ملف PDF. تأكد من صلاحيات الملفات وحاول مرة أخرى.')}
   finally{setPdfBusy(false)}
  }
- // Restore the original system speech-recognition picker. This may work offline
- // when the device's recognition service supports it; no offline guarantee.
- async function startVoice(){
-  if(listening){
-   try { await SpeechRecognition.stop(); } catch(e) { console.warn('Voice stop:',e); }
-   setListening(false);
-   return;
+ // Remove the streaming listener when a long dictation session ends.
+ async function clearVoiceListener(){
+  const old=voiceListenerRef.current;
+  voiceListenerRef.current=null;
+  if(old){try{await old.remove()}catch(e){console.warn('BAKR voice listener cleanup',e)}}
+ }
+ function preserveVoiceText(base:string,spoken:string){
+  const combined=[base.trim(),spoken.trim()].filter(Boolean).join(' ').trim();
+  inputRef.current=combined;
+  setInput(combined);
+ }
+ async function stopLongVoice(sendAfter:boolean){
+  voiceActiveRef.current=false;
+  voiceSessionRef.current+=1;
+  try{await SpeechRecognition.stop()}catch(e){console.warn('BAKR stop voice',e)}
+  await clearVoiceListener();
+  setListening(false);
+  setVoiceStarting(false);
+  setSpeechPartial('');
+  const finalText=inputRef.current.trim();
+  if(sendAfter){
+   if(finalText){sendMessage(finalText)}
+   else setSpeechNotice('ما تم تسجيل كلام بعد. تقدر تملي من جديد أو تكتب طلبك.');
+  }else if(finalText){
+   setSpeechNotice('تم الاحتفاظ بالكلام. تقدر تكمله بالميكروفون أو تعدّله قبل الإرسال.');
   }
+ }
+ async function startVoice(){
+  if(voiceMode==='long'&&listening){await stopLongVoice(false);return}
+  if(listening||voiceStarting)return;
   setSpeechNotice('');
-  try {
-   const service = await SpeechRecognition.available();
-   if(!service.available){
-    setSpeechNotice('خدمة التعرف الصوتي غير متاحة على هذا الجهاز.');
-    return;
-   }
-   const permission = await SpeechRecognition.checkPermissions();
-   if((permission as any).microphone!=='granted' && (permission as any).speechRecognition!=='granted'){
-    const requested = await SpeechRecognition.requestPermissions();
-    if((requested as any).microphone!=='granted' && (requested as any).speechRecognition!=='granted'){
-     setSpeechNotice('اسمح لتطبيق BAKR PRO باستخدام الميكروفون من إعدادات الجوال.');
-     return;
+  setVoiceStarting(true);
+  try{
+   const service=await SpeechRecognition.available();
+   if(!service.available){setSpeechNotice('خدمة التعرف الصوتي غير متاحة على هذا الجهاز.');return}
+   const permission=await SpeechRecognition.checkPermissions();
+   if((permission as any).microphone!=='granted'&&(permission as any).speechRecognition!=='granted'){
+    const granted=await SpeechRecognition.requestPermissions();
+    if((granted as any).microphone!=='granted'&&(granted as any).speechRecognition!=='granted'){
+     setSpeechNotice('اسمح باستخدام الميكروفون من إعدادات الجوال.');return;
     }
    }
-   setListening(true);
-   // Same options as the older working app: system picker, no forced on-device mode.
-   const result = await SpeechRecognition.start({
-    language:'ar-SA',
-    maxResults:3,
-    partialResults:false,
-    popup:true,
-    prompt:'تكلم الآن مع BAKR AI PRO',
-   });
-   const transcript = result.matches?.[0]?.trim() || '';
-   if(transcript){
-    // Voice queries are answered immediately; financial writes still require explicit confirmation.
-    sendMessage(transcript);
-   } else {
-    setSpeechNotice('ما وصل كلام واضح من الميكروفون. حاول مرة ثانية.');
+   if(voiceMode==='quick'){
+    setListening(true);
+    // Preserve the same Android dialog that worked on the user's device.
+    const result=await SpeechRecognition.start({language:'ar-SA',maxResults:3,partialResults:false,popup:true,prompt:'قل أمرك السريع لبكر AI'});
+    const transcript=result.matches?.[0]?.trim()||'';
+    if(transcript)sendMessage(transcript);
+    else setSpeechNotice('لم يصل كلام واضح. حاول مجدداً.');
+    return;
    }
-  } catch(e){
-   console.error('BAKR AI speech error:',e);
-   setSpeechNotice('تعذّر تشغيل التعرف الصوتي. إذا طلب اتصالاً بالإنترنت، فهذه متطلبات خدمة الصوت الموجودة على الجوال.');
-  } finally {
-   setListening(false);
-  }
+   // Long dictation is inline and never auto-sends a financial request.
+   // The native recognizer may stop after a pause; we retain all text.
+   const session=++voiceSessionRef.current;
+   const base=inputRef.current.trim();
+   voiceBaseRef.current=base;
+   voiceActiveRef.current=true;
+   setSpeechPartial('');
+   await clearVoiceListener();
+   const listener=await SpeechRecognition.addListener('partialResults',(event)=>{
+    if(!voiceActiveRef.current||voiceSessionRef.current!==session)return;
+    const data=event as typeof event & {accumulated?:string;accumulatedText?:string};
+    const phrase=(data.accumulatedText||[data.accumulated||'',data.matches?.[0]||''].filter(Boolean).join(' ')).trim();
+    if(!phrase)return;
+    setSpeechPartial(phrase);
+    preserveVoiceText(base,phrase);
+   });
+   voiceListenerRef.current=listener;
+   setListening(true);
+   try{
+    const result=await SpeechRecognition.start({
+     language:'ar-SA',maxResults:3,partialResults:true,popup:false,
+     allowForSilence:8000,
+    });
+    // Depending on the installed plugin version this may return a final
+    // transcript or immediately return while partial-result events stream.
+    if(result.matches?.[0]&&voiceActiveRef.current&&voiceSessionRef.current===session){
+     preserveVoiceText(base,result.matches[0]);
+    }
+   }catch(error){
+    // Some recognition providers ignore or reject silence configuration.
+    // Do not discard the words already captured; user may resume recording.
+    console.warn('BAKR long dictation recognition ended:',error);
+    if(voiceSessionRef.current===session){
+     setSpeechNotice('توقف الاستماع من خدمة الصوت. كلامك محفوظ؛ اضغط الميكروفون لتكمل أو «إنهاء وإرسال».');
+    }
+   }
+   if(voiceSessionRef.current===session){
+    // The recognizer may finish on its own. Keep the draft without sending.
+    voiceActiveRef.current=false;
+    setListening(false);
+    setSpeechPartial('');
+    await clearVoiceListener();
+    if(inputRef.current.trim())setSpeechNotice('الكلام محفوظ. تقدر تكمل الإملاء أو تضغط «إنهاء وإرسال».');
+   }
+  }catch(error){
+   console.error('BAKR AI speech error',error);
+   setSpeechNotice('تعذر تشغيل الميكروفون. جرّب مرة أخرى أو استخدم وضع الأمر السريع.');
+  }finally{setVoiceStarting(false);if(voiceMode==='quick')setListening(false)}
  }
  async function runAction(action?:MessageAction){if(!action||busy)return;if('route'in action){navigate(action.route);return}if(action.kind==='invoice'){if(!window.confirm(`تعبئة مسودة الفاتورة للعميل ${action.draft.customer} بتاريخ ${displayDate(action.draft.date||dateISO())}؟`))return;mergeInvoice(action.draft);setInvoiceDraft(null);navigate('/work-invoice');return}
  if(action.kind==='editAdvance'){
@@ -522,7 +592,22 @@ export function AIAssistantPage(){
    <div className="p-4 min-h-[320px] max-h-[470px] overflow-y-auto space-y-3">{messages.map(m=><div key={m.id} className={`flex ${m.type==='user'?'justify-start':'justify-end'}`}><div className={`max-w-[91%] rounded-2xl px-4 py-3 text-xs leading-6 whitespace-pre-line ${m.type==='user'?'bg-amber-500 text-[#122135] font-medium':'bg-white/5 border border-white/10 text-slate-100'}`}>{m.type==='ai'&&<div className="flex items-center gap-2 text-amber-300 text-[10px] font-black mb-1"><Bot className="w-4 h-4"/> BAKR AI PRO</div>}{m.text}{m.type==='ai'&&m.report&&<div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-white/10"><button type="button" disabled={pdfBusy} onClick={()=>void handlePdf(m.report!,'save')} className="flex-1 min-w-[105px] min-h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 text-blue-100 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Download className="w-4 h-4"/> حفظ PDF</button><button type="button" disabled={pdfBusy} onClick={()=>void handlePdf(m.report!,'share')} className="flex-1 min-w-[105px] min-h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-50"><Share2 className="w-4 h-4"/> مشاركة PDF</button></div>}{m.type==='ai'&&m.action&&<button disabled={busy} onClick={()=>void runAction(m.action)} className="w-full mt-3 rounded-xl min-h-11 px-3 bg-amber-400/15 border border-amber-400/30 text-amber-200 font-black text-xs flex items-center justify-center gap-2 disabled:opacity-40">{'route'in m.action?<ExternalLink className="w-4 h-4"/>:<Check className="w-4 h-4"/>}{m.action.label}</button>}</div></div>)}</div>
    {readError&&<div className="px-4 pb-2 text-xs text-amber-300">{readError}</div>}
    <div className="flex flex-wrap gap-2 px-3 pb-3">{quick.map(q=><button key={q} onClick={()=>{setInput(q);}} className="px-3 min-h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-200">{q}</button>)}</div>
-   <div className="p-3 border-t border-white/10">{listening&&<p className="mb-2 text-xs text-red-300 text-center">🎙️ أسمعك الآن...</p>}{speechNotice&&<p role="status" className="mb-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 text-center">{speechNotice}</p>}<div className="flex items-center gap-2"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')sendMessage()}} placeholder="مثال: سجل سلفة محمد 70 ريال بتاريخ 15/11/2026" className="min-w-0 flex-1 h-12 rounded-xl bg-white/5 border border-white/10 text-slate-100 text-xs px-3 focus:outline-none focus:border-amber-400/40"/><button type="button" onClick={()=>void startVoice()} aria-label={listening?'إيقاف التعرف الصوتي':'بدء التعرف الصوتي'} className={`w-12 h-12 rounded-xl flex items-center justify-center border ${listening?'bg-red-500/15 border-red-400/30':'bg-white/5 border-white/10'}`}>{listening?<MicOff className="w-5 h-5 text-red-300"/>:<Mic className="w-5 h-5 text-amber-300"/>}</button><button disabled={!input.trim()} onClick={()=>sendMessage()} className="w-12 h-12 rounded-xl bg-amber-500 disabled:opacity-40 flex items-center justify-center"><Send className="w-5 h-5 text-[#0b1727]"/></button></div><div className="text-[10px] text-slate-500 text-center mt-3 flex items-center justify-center gap-1"><CalendarDays className="w-3.5 h-3.5"/> تاريخ العملية يختلف عن وقت حفظها • لا تعديل مالي دون تأكيد</div></div>
+   <div className="p-3 border-t border-white/10">
+    <div className="flex items-center gap-2 mb-3" role="group" aria-label="وضع الميكروفون">
+     <button type="button" onClick={()=>{if(listening||voiceStarting)return;setVoiceMode('quick');setSpeechNotice('')}} className={`flex-1 rounded-xl py-2 text-xs font-bold border ${voiceMode==='quick'?'bg-amber-400/20 text-amber-200 border-amber-400/40':'bg-white/5 text-slate-400 border-white/10'}`}>⚡ أمر سريع</button>
+     <button type="button" onClick={()=>{if(listening||voiceStarting)return;setVoiceMode('long');setSpeechNotice('')}} className={`flex-1 rounded-xl py-2 text-xs font-bold border ${voiceMode==='long'?'bg-amber-400/20 text-amber-200 border-amber-400/40':'bg-white/5 text-slate-400 border-white/10'}`}>🎙️ إملاء طويل</button>
+    </div>
+    {listening&&<p className="mb-2 text-xs text-red-300 text-center">🎙️ جاري الاستماع... {voiceMode==='long'?'توقف وقت ما تحب واضغط إنهاء وإرسال':''}</p>}
+    {speechNotice&&<p role="status" className="mb-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 text-center">{speechNotice}</p>}
+    {voiceMode==='long'?<textarea rows={4} value={input} onChange={e=>{inputRef.current=e.target.value;setInput(e.target.value)}} placeholder="امْلِ فاتورتك على مراحل... الكلام يظل محفوظاً حتى لو توقف الميكروفون." className="w-full mb-2 rounded-xl bg-white/5 border border-white/10 text-white text-sm p-3 outline-none focus:border-amber-400/50 resize-y"/>:null}
+    <div className="flex items-center gap-2">
+     {voiceMode==='quick'?<input value={input} onChange={e=>{inputRef.current=e.target.value;setInput(e.target.value)}} onKeyDown={e=>{if(e.key==='Enter')sendMessage()}} placeholder="مثال: حساب يوسف" className="min-w-0 flex-1 h-12 rounded-xl bg-white/5 border border-white/10 text-slate-100 text-xs px-3 focus:outline-none focus:border-amber-400/40"/>:<div className="flex-1 text-[11px] text-slate-400 leading-5">{speechPartial?'الكلام يظهر فوق أثناء الإملاء':listening?'تكلم الآن...':'اضغط الميكروفون وتكلم، أو أكمل الكتابة'}</div>}
+     <button type="button" disabled={voiceStarting} onClick={()=>void startVoice()} aria-label={listening?'إيقاف الاستماع مع الاحتفاظ بالكلام':'بدء التعرف الصوتي'} className={`w-12 h-12 shrink-0 rounded-xl flex items-center justify-center border disabled:opacity-50 ${listening?'bg-red-500/15 border-red-400/30':'bg-white/5 border-white/10'}`}>{listening?<MicOff className="w-5 h-5 text-red-300"/>:<Mic className="w-5 h-5 text-amber-300"/>}</button>
+     {voiceMode==='quick'?<button type="button" disabled={!input.trim()} onClick={()=>sendMessage()} className="w-12 h-12 shrink-0 rounded-xl bg-amber-500 disabled:opacity-40 flex items-center justify-center" aria-label="إرسال"><Send className="w-5 h-5 text-[#0b1727]"/></button>:null}
+    </div>
+    {voiceMode==='long'&&<div className="flex gap-2 mt-3"><button type="button" onClick={()=>{if(listening)void stopLongVoice(true);else sendMessage(inputRef.current)}} disabled={!input.trim()||voiceStarting} className="flex-1 min-h-11 rounded-xl bg-amber-500 text-[#112137] font-bold text-xs disabled:opacity-40 flex items-center justify-center gap-2"><Send className="w-4 h-4"/> إنهاء وإرسال</button><button type="button" disabled={listening||voiceStarting||!input.trim()} onClick={()=>{inputRef.current='';setInput('');setSpeechNotice('تم مسح مسودة الإملاء فقط.')}} className="px-4 min-h-11 rounded-xl border border-white/10 text-slate-300 text-xs disabled:opacity-40">مسح النص</button></div>}
+    <div className="text-[10px] text-slate-500 text-center mt-3 flex items-center justify-center gap-1"><CalendarDays className="w-3.5 h-3.5"/> أي سلفة أو فاتورة تحتاج تأكيدك قبل الحفظ</div>
+   </div>
   </section>
  </div></AppLayout>
 }
