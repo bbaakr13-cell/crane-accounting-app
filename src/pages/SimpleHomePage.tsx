@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, SlidersHorizontal, X, Star, LayoutGrid, ArrowLeft, Home, Users, Truck, Receipt, Wallet, CalendarDays, HardHat, Bot, Plus, FileText, Settings, Archive, EyeOff, Eye, ChevronDown, RotateCcw } from 'lucide-react';
+import { Search, SlidersHorizontal, X, Star, LayoutGrid, ArrowLeft, Home, Users, Truck, Receipt, Wallet, CalendarDays, HardHat, Bot, Plus, FileText, Settings, Archive, EyeOff, Eye, ChevronDown, RotateCcw, Sparkles, ChevronLeft } from 'lucide-react';
 
 // A presentation-only home screen: existing pages, calculations and data keys stay intact.
 const SETTINGS_KEY = 'bakr_pro_simple_home_prefs_v1';
@@ -41,6 +41,7 @@ const tools: Tool[] = [
   { id:'command',label:'مركز التشغيل',hint:'تنبيهات وإدارة اليوم',to:'/command-center',icon:CalendarDays,group:'الإعدادات والحماية' },
   { id:'about',label:'حول التطبيق',hint:'معلومات التطبيق',to:'/about',icon:FileText,group:'الإعدادات والحماية' },
 ];
+const ARTWORK: Record<string,string> = { drivers:'drivers',equipment:'equipment',customers:'customers',invoices:'invoices',expenses:'expenses',trips:'trips',ai:'ai',quote:'quote',reports:'reports',backup:'backup',recycle:'recycle',workInvoice:'invoices',rentalInvoice:'invoices',expensesGeneral:'expenses',dailyCalculator:'trips',qualify:'drivers',equipmentDocs:'equipment',monthly:'monthly',reminders:'monthly' };
 const defaults = ['drivers','equipment','customers','invoices','expenses','trips'];
 type Prefs = { favorites: string[]; hidden: string[] };
 const initialPrefs = (): Prefs => {
@@ -65,60 +66,97 @@ export function SimpleHomePage() {
   const [showAll, setShowAll] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [drivers, setDrivers] = useState<DriverLite[]>(readDrivers);
-  useEffect(() => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs)); } catch (err) { console.warn('Unable to save home preferences',err); } }, [prefs]);
-  useEffect(() => { const onFocus=()=>setDrivers(readDrivers()); window.addEventListener('focus',onFocus); return ()=>window.removeEventListener('focus',onFocus); }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs)); }
+    catch (error) { console.warn('تعذر حفظ خيارات الرئيسية', error); }
+  }, [prefs]);
+  useEffect(() => {
+    const refresh = () => setDrivers(readDrivers());
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    return () => { window.removeEventListener('focus', refresh); window.removeEventListener('pageshow', refresh); };
+  }, []);
+
   const needle = search.trim().toLocaleLowerCase();
-  const filteredTools = useMemo(()=>tools.filter(t=>[t.label,t.hint,t.group].some(x=>x.toLocaleLowerCase().includes(needle))),[needle]);
-  const matchedDrivers = useMemo(()=>needle ? drivers.filter(d=>[d.name,d.phone,d.equipment].some(x=>String(x||'').toLocaleLowerCase().includes(needle))).slice(0,12) : [],[drivers,needle]);
-  const favorites = tools.filter(t=>prefs.favorites.includes(t.id) && !prefs.hidden.includes(t.id));
-  const otherTools = tools.filter(t=>!prefs.hidden.includes(t.id));
-  const hiddenTools = tools.filter(t=>prefs.hidden.includes(t.id));
-  const setFavorite=(id:string)=>setPrefs(p=>({ ...p, favorites:p.favorites.includes(id)?p.favorites.filter(x=>x!==id):[...p.favorites,id] }));
-  const setHidden=(id:string,hide:boolean)=>setPrefs(p=>({ ...p, hidden:hide?[...new Set([...p.hidden,id])]:p.hidden.filter(x=>x!==id) }));
-  const page:React.CSSProperties={ minHeight:'100vh',background:'radial-gradient(circle at 85% -5%,#183453 0,#071321 45%,#030914 100%)',color:'#f8fafc',fontFamily:'Tahoma,Arial,sans-serif',padding:'max(22px,env(safe-area-inset-top)) 15px 110px',direction:'rtl',boxSizing:'border-box' };
-  const card:React.CSSProperties={background:'linear-gradient(145deg,#122a44,#0a1a2c)',border:'1px solid #2e4760',borderRadius:18,padding:15,boxShadow:'0 7px 22px #0002'};
-  const button:React.CSSProperties={border:'1px solid #40546d',borderRadius:13,color:'#ecf2fa',background:'#142940',minHeight:40,padding:'8px 11px',fontWeight:800,cursor:'pointer',fontFamily:'inherit'};
-  const toolTile=(tool:Tool)=>{ const Icon=tool.icon; return <div key={tool.id} style={{...card,padding:12,minWidth:0}}>
-    <button type="button" onClick={()=>navigate(tool.to)} style={{width:'100%',border:0,background:'transparent',color:'inherit',textAlign:'right',display:'grid',gap:10,cursor:'pointer',fontFamily:'inherit',padding:0}}>
-      <span style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:39,height:39,borderRadius:12,color:'#f3ca70',background:'#eabf631b'}}><Icon size={23}/></span>
-      <span style={{fontSize:14,fontWeight:900,lineHeight:1.5}}>{tool.label}</span>
-      <span style={{fontSize:11,color:'#9eafc2',lineHeight:1.4}}>{tool.hint}</span>
-    </button>
-    {editMode && <div style={{display:'flex',gap:5,marginTop:10,flexWrap:'wrap'}}>
-      <button type="button" onClick={()=>setFavorite(tool.id)} style={{...button,fontSize:10,minHeight:32,padding:'5px 7px',color:'#eac879'}}><Star size={12} style={{verticalAlign:'middle'}}/> {prefs.favorites.includes(tool.id)?'إزالة المفضلة':'مفضلة'}</button>
-      <button type="button" onClick={()=>setHidden(tool.id,true)} style={{...button,fontSize:10,minHeight:32,padding:'5px 7px'}}><EyeOff size={12} style={{verticalAlign:'middle'}}/> إخفاء</button>
-    </div>}
-  </div> };
+  const filteredTools = useMemo(() => tools.filter(t => [t.label,t.hint,t.group].some(v => v.toLocaleLowerCase().includes(needle))), [needle]);
+  const matchedDrivers = useMemo(() => needle ? drivers.filter(d => [d.name,d.phone,d.equipment].some(v => String(v || '').toLocaleLowerCase().includes(needle))).slice(0,20) : [], [drivers,needle]);
+  const favorites = tools.filter(t => prefs.favorites.includes(t.id) && !prefs.hidden.includes(t.id));
+  const visibleTools = tools.filter(t => !prefs.hidden.includes(t.id));
+  const hiddenTools = tools.filter(t => prefs.hidden.includes(t.id));
+  const setFavorite = (id:string) => setPrefs(p => ({ ...p, favorites:p.favorites.includes(id) ? p.favorites.filter(x => x !== id) : [...p.favorites,id] }));
+  const setHidden = (id:string, hide:boolean) => setPrefs(p => ({ ...p, hidden:hide ? [...new Set([...p.hidden,id])] : p.hidden.filter(x=>x!==id) }));
+  const jumpToTools = () => { setSearch(''); setShowAll(true); window.setTimeout(()=>document.getElementById('bakr-all-tools')?.scrollIntoView({behavior:'smooth',block:'start'}),60); };
+
+  const page:React.CSSProperties = {minHeight:'100vh',color:'#fff',background:'radial-gradient(ellipse at 30% -10%,#1c466c 0%,#081b31 32%,#030d1b 90%)',fontFamily:'Tahoma,Arial,sans-serif',padding:'14px 12px calc(env(safe-area-inset-bottom,0px) + 118px)',boxSizing:'border-box',direction:'rtl'};
+  const button:React.CSSProperties={background:'linear-gradient(140deg,#173452,#0b2038)',color:'#edd49d',border:'1px solid rgba(227,177,80,.42)',borderRadius:13,padding:'10px 13px',fontWeight:900,cursor:'pointer',fontFamily:'inherit',minHeight:44};
+  const smallAction:React.CSSProperties={...button,fontSize:11,padding:'6px 9px',minHeight:34};
+  const card:React.CSSProperties={border:'1px solid rgba(227,183,93,.38)',background:'linear-gradient(151deg,#123b60,#07172a 90%)',boxShadow:'0 9px 18px rgba(0,0,0,.31),inset 0 1px rgba(255,255,255,.12)',borderRadius:21};
+  const toolTile = (tool:Tool) => {
+    const Icon = tool.icon;
+    const artwork=ARTWORK[tool.id];
+    return <div key={tool.id} style={{...card,minWidth:0,padding:'11px 8px 12px',overflow:'hidden',position:'relative'}}>
+      <button type="button" onClick={()=>navigate(tool.to)} style={{border:0,background:'transparent',width:'100%',cursor:'pointer',fontFamily:'inherit',color:'#fff',display:'flex',flexDirection:'column',alignItems:'center',gap:5,padding:0,minHeight:162}}>
+        {artwork ? <img src={`/icons/luxury/${artwork}.png`} alt="" loading="lazy" style={{width:'100%',maxWidth:175,height:108,objectFit:'cover',borderRadius:13,boxShadow:'0 7px 16px #0008',border:'1px solid #d1a45869'}}/> :
+          <span style={{display:'grid',placeItems:'center',width:'100%',maxWidth:175,height:108,borderRadius:14,background:'linear-gradient(145deg,#224d78,#0a2039)',color:'#ebc47b'}}><Icon size={48}/></span>}
+        <strong style={{fontSize:14,lineHeight:1.45,textAlign:'center',padding:'0 3px'}}>{tool.label}</strong>
+        <span style={{fontSize:10,lineHeight:1.45,color:'#b6c8d9',textAlign:'center'}}>{tool.hint}</span>
+      </button>
+      {editMode && <div style={{display:'flex',justifyContent:'center',flexWrap:'wrap',gap:5,marginTop:9}}>
+        <button type="button" style={smallAction} onClick={()=>setFavorite(tool.id)}><Star size={12} style={{verticalAlign:'middle'}}/> {prefs.favorites.includes(tool.id)?'إزالة':'مفضلة'}</button>
+        <button type="button" style={smallAction} onClick={()=>setHidden(tool.id,true)}><EyeOff size={12} style={{verticalAlign:'middle'}}/> إخفاء</button>
+      </div>}
+    </div>;
+  };
+
   return <main style={page}><div style={{maxWidth:900,margin:'0 auto'}}>
-    <header style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,marginBottom:23}}>
-      <div><div style={{fontSize:12,fontWeight:900,color:'#f1c571',letterSpacing:1}}>BAKR PRO</div><h1 style={{margin:'6px 0 5px',fontSize:26}}>شغلك كله، بسهولة</h1><div style={{fontSize:12,color:'#a8b9cb'}}>الوصول السريع لحساباتك اليومية</div></div>
-      <button type="button" onClick={()=>setEditMode(v=>!v)} style={{...button,color:editMode?'#071727':'#e8c16b',background:editMode?'#edc66e':'#142940'}}><SlidersHorizontal size={17} style={{verticalAlign:'middle',marginLeft:5}}/>{editMode?'إنهاء الترتيب':'تخصيص'}</button>
+    <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:12}}>
+      <div>
+        <div style={{color:'#ffda82',fontWeight:950,letterSpacing:'2px',fontSize:22}}>BAKR <span style={{color:'#fff'}}>PRO</span></div>
+        <div style={{fontSize:11,color:'#b6ccdc',marginTop:3}}>إدارة الكرينات والمعدات</div>
+      </div>
+      <div style={{display:'flex',gap:7}}>
+        <button type="button" aria-label="التخصيص" onClick={()=>setEditMode(v=>!v)} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
+        <button type="button" aria-label="الإعدادات" onClick={()=>navigate('/settings')} style={{...button,padding:10,minHeight:42}}><Settings size={19}/></button>
+      </div>
     </header>
-    <div style={{...card,padding:12,borderColor:'#9e7a4166',marginBottom:19}}>
-      <div style={{display:'flex',alignItems:'center',gap:9}}><Search size={22} color="#f1c774"/>
-      <input aria-label="البحث عن سائق أو أداة" value={search} onChange={e=>setSearch(e.target.value)} placeholder="ابحث عن سائق، معدة، فاتورة، أداة..." style={{flex:1,minWidth:0,background:'none',border:0,outline:'none',color:'#fff',fontSize:15,fontFamily:'inherit',padding:'10px 0'}}/>
-      {search && <button aria-label="مسح البحث" onClick={()=>setSearch('')} type="button" style={{border:0,background:'none',color:'#bdd0e2'}}><X size={20}/></button>}
+    <div style={{...card,height:160,position:'relative',overflow:'hidden',borderColor:'#d5a452bb',marginBottom:16,background:'#081d35'}}>
+      <img src="/icons/luxury/crane-hero.jpg" alt="كرين ساني" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:'center'}}/>
+      <div style={{position:'absolute',inset:0,background:'linear-gradient(90deg,rgba(3,14,29,.1),rgba(3,14,29,.5) 43%,rgba(3,14,29,.98) 100%)'}}/>
+      <div style={{position:'relative',height:'100%',padding:'22px 17px',display:'flex',flexDirection:'column',justifyContent:'center',maxWidth:'60%',boxSizing:'border-box'}}>
+        <span style={{fontSize:11,color:'#e8bc65',fontWeight:900}}>✦ مركز إدارة أعمالك</span>
+        <strong style={{fontSize:21,lineHeight:1.45,marginTop:7,textShadow:'0 2px 10px #000c'}}>شغلك كله<br/>في مكان واحد</strong>
+        <span style={{fontSize:10,color:'#c9d9e7',marginTop:8}}>وصول أسرع • تنظيم أفضل</span>
       </div>
     </div>
+    <div style={{display:'flex',gap:9,alignItems:'center',background:'linear-gradient(150deg,#102d4a,#06182b)',border:'1.5px solid #dbac55',borderRadius:18,marginBottom:20,padding:'7px 12px',boxShadow:'0 5px 20px #0005'}}>
+      <Search color="#f5ca76" size={23}/>
+      <input value={search} onChange={e=>setSearch(e.target.value)} aria-label="بحث عن سائق أو أداة" placeholder="ابحث عن سائق، معدة، فاتورة..." style={{border:0,outline:'none',background:'transparent',color:'#fff',fontFamily:'inherit',fontSize:14,flex:1,minWidth:0,padding:'12px 0'}}/>
+      {search && <button type="button" aria-label="مسح البحث" onClick={()=>setSearch('')} style={{border:0,background:'transparent',color:'#e0c58a'}}><X size={19}/></button>}
+    </div>
+
     {needle ? <section>
-      {matchedDrivers.length>0 && <><h2 style={{fontSize:17,margin:'4px 0 12px'}}>👷 السائقون ({matchedDrivers.length})</h2><div style={{display:'grid',gap:8,marginBottom:18}}>{matchedDrivers.map(d=><button type="button" key={String(d.id)} onClick={()=>navigate('/drivers')} style={{...card,color:'inherit',textAlign:'right',display:'flex',justifyContent:'space-between',alignItems:'center',cursor:'pointer',fontFamily:'inherit'}}><span><strong>{d.name}</strong><small style={{display:'block',marginTop:6,color:'#aabdd1'}}>{d.equipment||'بدون معدة'}{d.phone?` · ${d.phone}`:''}</small></span><ArrowLeft size={18}/></button>)}</div><p style={{fontSize:11,color:'#a7bbcf'}}>يفتح حسابات السائقين. البحث هنا يعرض السائق المطابق لكنه لا يفتح بطاقته الفردية تلقائياً.</p></>}
-      <h2 style={{fontSize:17,margin:'15px 0 12px'}}>الأدوات المطابقة</h2>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>{filteredTools.map(toolTile)}</div>
-      {filteredTools.length===0&&matchedDrivers.length===0&&<div style={{...card,color:'#b0c0d0'}}>لا توجد نتائج. جرّب كلمة أخرى.</div>}
+      {matchedDrivers.length>0 && <><h2 style={{fontSize:16,color:'#efce8b'}}>السائقون ({matchedDrivers.length})</h2><div style={{display:'grid',gap:8}}>{matchedDrivers.map(d=><button type="button" key={String(d.id)} style={{...card,color:'#fff',padding:13,fontFamily:'inherit',textAlign:'right',display:'flex',justifyContent:'space-between',alignItems:'center'}} onClick={()=>navigate('/drivers')}><span><b>{d.name}</b><small style={{display:'block',color:'#b8c8d8',marginTop:5}}>{d.equipment||'بدون معدة'} · {d.phone||'بدون رقم'}</small></span><ChevronLeft size={19}/></button>)}</div><p style={{color:'#b6c6d6',fontSize:11}}>الضغط يفتح حسابات السائقين؛ الانتقال إلى السائق المحدد غير متوفر بعد.</p></>}
+      <h2 style={{fontSize:16,color:'#efce8b',marginTop:16}}>الأدوات المطابقة</h2>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:11}}>{filteredTools.map(toolTile)}</div>
+      {!filteredTools.length&&!matchedDrivers.length&&<div style={{...card,padding:16,color:'#b9cfe0'}}>لا توجد نتائج مطابقة.</div>}
     </section> : <>
-      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,margin:'0 0 12px'}}><h2 style={{fontSize:18,margin:0}}>⭐ أدواتك المهمة</h2><span style={{fontSize:11,color:'#97a9ba'}}>{favorites.length} أدوات</span></div>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:12}}><h2 style={{fontSize:18,margin:0,color:'#fff'}}>⭐ أدواتك الأساسية</h2><span style={{fontSize:11,color:'#e2bc75'}}>{favorites.length} أدوات</span></div>
       <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:11}}>{favorites.map(toolTile)}</div>
-      {favorites.length===0 && <div style={{...card,color:'#b0c0d0'}}>ما عندك أدوات مفضلة حالياً. اضغط «تخصيص» ثم «كل الأدوات» لاختيار أدواتك.</div>}
-      <div style={{...card,marginTop:19,padding:13}}><button type="button" onClick={()=>setShowAll(v=>!v)} style={{display:'flex',justifyContent:'space-between',alignItems:'center',width:'100%',background:'none',border:0,color:'#f5f6fa',fontFamily:'inherit',fontWeight:900,fontSize:16,cursor:'pointer',padding:0}}><span><LayoutGrid size={19} style={{verticalAlign:'middle',marginLeft:7,color:'#ebc574'}}/> كل الأدوات</span><ChevronDown size={19} style={{transform:showAll?'rotate(180deg)':'none'}}/></button>
-        {showAll && <div style={{marginTop:16}}>{['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><section key={group} style={{marginBottom:20}}><h3 style={{fontSize:13,color:'#e9c571',margin:'0 0 10px'}}>{group}</h3><div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:9}}>{otherTools.filter(t=>t.group===group).map(toolTile)}</div></section>)}
-        <button type="button" onClick={()=>setShowHidden(v=>!v)} style={{...button,width:'100%',fontSize:12}}><Eye size={15} style={{verticalAlign:'middle',marginLeft:5}}/> الأدوات المخفية ({hiddenTools.length})</button>
-        {showHidden && <div style={{display:'grid',gap:8,marginTop:10}}>{hiddenTools.map(t=><div key={t.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,padding:'9px 12px',border:'1px solid #344c64',borderRadius:10}}><span style={{fontSize:13}}>{t.label}</span><button type="button" onClick={()=>setHidden(t.id,false)} style={{...button,minHeight:30,fontSize:11}}>إظهار</button></div>)}</div>}
-        <button type="button" onClick={()=>{if(window.confirm('استعادة ترتيب الرئيسية الافتراضي؟ لن تتغير حساباتك أو بياناتك.'))setPrefs({favorites:defaults,hidden:[]});}} style={{...button,marginTop:10,width:'100%',fontSize:12}}><RotateCcw size={14} style={{verticalAlign:'middle',marginLeft:5}}/> استعادة الترتيب الافتراضي</button>
-        </div>}</div>
-      <p style={{textAlign:'center',color:'#71859a',fontSize:11,lineHeight:1.8,margin:'17px 6px'}}>إخفاء الأدوات لا يحذفها ولا يحذف أي بيانات. الواجهة السابقة محفوظة داخل «كل الأدوات».</p>
+      {!favorites.length&&<p style={{...card,padding:15}}>لا توجد مفضلة. افتح «كل الأدوات» وخصّص الصفحة من الأعلى.</p>}
+      <div id="bakr-all-tools" style={{...card,marginTop:20,padding:14,scrollMarginTop:20}}>
+        <button type="button" onClick={()=>setShowAll(v=>!v)} style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:'transparent',border:0,color:'#f8d993',width:'100%',fontFamily:'inherit',fontSize:16,fontWeight:900,cursor:'pointer'}}><span><LayoutGrid size={19} style={{verticalAlign:'middle',marginLeft:8}}/>كل الأدوات الأخرى</span><ChevronDown size={20} style={{transform:showAll?'rotate(180deg)':'none'}}/></button>
+        {showAll && <div style={{marginTop:17}}>
+          {['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><section key={group} style={{marginBottom:22}}><h3 style={{fontSize:13,color:'#e9c777'}}>{group}</h3><div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>{visibleTools.filter(t=>t.group===group).map(toolTile)}</div></section>)}
+          <button type="button" onClick={()=>setShowHidden(v=>!v)} style={{...button,width:'100%'}}><Eye size={15} style={{verticalAlign:'middle',marginLeft:6}}/> الأدوات المخفية ({hiddenTools.length})</button>
+          {showHidden&&<div style={{marginTop:10,display:'grid',gap:8}}>{hiddenTools.map(t=><div key={t.id} style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',border:'1px solid #375273',borderRadius:12,padding:8}}><span style={{fontSize:12}}>{t.label}</span><button type="button" onClick={()=>setHidden(t.id,false)} style={smallAction}>إظهار</button></div>)}</div>}
+          <button type="button" onClick={()=>{if(window.confirm('استعادة الأدوات الافتراضية؟ لن تتغير البيانات المالية.')) setPrefs({favorites:defaults,hidden:[]});}} style={{...button,width:'100%',marginTop:10}}><RotateCcw size={15} style={{verticalAlign:'middle',marginLeft:6}}/> استعادة الترتيب</button>
+        </div>}
+      </div>
+      <p style={{fontSize:11,color:'#91a8bb',lineHeight:1.9,textAlign:'center'}}>إخفاء الأداة لا يحذفها ولا يمس حساباتك، ويمكن استعادتها في أي وقت.</p>
     </>}
-    <nav aria-label="التنقل السريع" style={{position:'fixed',bottom:'calc(env(safe-area-inset-bottom,0px) + 8px)',left:12,right:12,maxWidth:650,margin:'auto',zIndex:1000,display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:5,background:'rgba(10,26,44,.97)',border:'1px solid #36516c',borderRadius:21,padding:9,boxShadow:'0 9px 30px #0009'}}>
-      {([{label:'الرئيسية',icon:Home,to:'/'},{label:'السائقون',icon:HardHat,to:'/drivers'},{label:'إضافة',icon:Plus,to:'/add'},{label:'المزيد',icon:LayoutGrid,to:'all'}] as const).map(item=>{const Icon=item.icon;return <button key={item.label} type="button" onClick={()=>item.to==='all'?(setShowAll(true),setSearch(''),window.scrollTo({top:0,behavior:'smooth'})):navigate(item.to)} style={{border:0,borderRadius:13,padding:'8px 0',background:item.to==='/'?'#243b51':'transparent',color:item.to==='/'?'#f4d07e':'#bbcee0',fontFamily:'inherit',fontWeight:800,fontSize:11,display:'grid',justifyItems:'center',gap:5,cursor:'pointer'}}><Icon size={21}/>{item.label}</button>})}
+    <nav aria-label="التنقل الرئيسي" style={{position:'fixed',left:10,right:10,bottom:'calc(env(safe-area-inset-bottom,0px) + 8px)',maxWidth:670,margin:'0 auto',zIndex:1000,display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:4,border:'1px solid #c99c52',borderRadius:22,background:'linear-gradient(155deg,rgba(13,43,69,.98),rgba(3,16,30,.99))',boxShadow:'0 7px 25px #000b',padding:8}}>
+      {([{label:'الرئيسية',icon:Home,to:'/'},{label:'السائقون',icon:HardHat,to:'/drivers'},{label:'إضافة',icon:Plus,to:'/add'},{label:'العملاء',icon:Users,to:'/customers'},{label:'المزيد',icon:LayoutGrid,to:'more'}] as const).map(item=>{const Icon=item.icon;return <button key={item.label} type="button" onClick={()=>item.to==='more'?jumpToTools():navigate(item.to)} style={{border:'none',borderRadius:12,padding:'8px 0',color:item.to==='/'?'#ffe4a5':'#c6d5e3',background:item.to==='/'?'linear-gradient(155deg,#7b521d,#3d2b16)':'transparent',display:'grid',placeItems:'center',gap:5,fontFamily:'inherit',fontSize:10,fontWeight:900,cursor:'pointer'}}><Icon size={22}/>{item.label}</button>})}
     </nav>
   </div></main>;
 }
