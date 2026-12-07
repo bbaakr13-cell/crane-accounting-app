@@ -5,6 +5,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { Capacitor } from '@capacitor/core';
 
 import { DashboardPage } from '@/pages/DashboardPage';
+import { SimpleHomePage } from '@/pages/SimpleHomePage';
 import { CommandCenterPage } from '@/pages/CommandCenterPage';
 import { TransactionsPage } from '@/pages/TransactionsPage';
 import { AddPage } from '@/pages/AddPage';
@@ -199,7 +200,8 @@ function App() {
       )}
 
       <Routes>
-        <Route path="/" element={<DashboardPage />} />
+        <Route path="/" element={<SimpleHomePage />} />
+        <Route path="/legacy-dashboard" element={<DashboardPage />} />
         <Route path="/command-center" element={<CommandCenterPage />} />
         <Route path="/ai" element={<AIAssistantPage />} />
         <Route path="/opportunity-radar" element={<OpportunityRadarPage />} />
