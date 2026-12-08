@@ -1,283 +1,129 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Plus, Minus, Share2, ShieldCheck, Save, Check } from 'lucide-react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
-import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Search, X, ChevronLeft, ChevronRight, ImagePlus, RotateCcw, Check, Settings2, Sparkles } from 'lucide-react';
 
-type Stamp = { id: string; kind: 'manual' | 'job'; jobId?: string; date: string; note?: string };
-type CardData = {
-  target: number;
-  rewardType: 'percentage' | 'amount' | 'gift' | 'none';
-  rewardValue: string;
-  rewardNote: string;
-  stamps: Stamp[];
-};
-type CustomerJob = { id: string; date?: string; jobType?: string; workAmount?: number };
-const blank: CardData = { target: 4, rewardType: 'none', rewardValue: '', rewardNote: '', stamps: [] };
-const storageKey = (id: string) => `bakr-pro-vip-customer-v1-${id}`;
-const iconImage = `${import.meta.env.BASE_URL || '/'}vip-sany-crane.webp`;
-const makeStampId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-function readCard(id: string): CardData {
+export type BakrMenuItem = { id: string; label: string; hint?: string; to: string; group: string; icon: React.ComponentType<{size?:number; strokeWidth?:number}>; defaultImage?: string };
+type Props = { open: boolean; onClose: () => void; onNavigate: (path:string) => void; items: BakrMenuItem[] };
+const DB_NAME = 'bakr_pro_ui_media_v1';
+const STORE = 'images';
+const PREFIX = 'tile:';
+function openDB(): Promise<IDBDatabase> {
+  return new Promise((resolve,reject)=>{
+    const request = indexedDB.open(DB_NAME,1);
+    request.onupgradeneeded=()=>{ if(!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE); };
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error || new Error('تعذر فتح قاعدة الصور'));
+  });
+}
+async function getAllImages():Promise<Record<string,Blob>> {
+  const db=await openDB();
+  try { return await new Promise((resolve,reject)=>{
+    const out:Record<string,Blob>={};const tx=db.transaction(STORE,'readonly');
+    const cursor=tx.objectStore(STORE).openCursor();
+    cursor.onsuccess=()=>{const c=cursor.result;if(c){if(typeof c.key==='string'&&c.key.startsWith(PREFIX)&&c.value instanceof Blob)out[c.key.slice(PREFIX.length)]=c.value;c.continue();}else resolve(out);};
+    cursor.onerror=()=>reject(cursor.error);
+  }); } finally {db.close();}
+}
+export async function getStoredImage(id:string):Promise<Blob|null>{
+  const db=await openDB();
+  try{return await new Promise((resolve,reject)=>{
+    const tx=db.transaction(STORE,'readonly');const req=tx.objectStore(STORE).get(PREFIX+id);
+    req.onsuccess=()=>resolve(req.result instanceof Blob?req.result:null);
+    req.onerror=()=>reject(req.error);
+  });}finally{db.close();}
+}
+export async function saveStoredImage(id:string,blob:Blob|null):Promise<void> {
+  const db=await openDB();
+  try {await new Promise<void>((resolve,reject)=>{
+    const tx=db.transaction(STORE,'readwrite');
+    if(blob)tx.objectStore(STORE).put(blob,PREFIX+id);else tx.objectStore(STORE).delete(PREFIX+id);
+    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+  });}finally{db.close();}
+}
+export async function shrinkImage(file:File):Promise<Blob> {
+  if(!file.type.startsWith('image/'))throw new Error('اختر صورة صحيحة');
+  if(file.size>25*1024*1024)throw new Error('حجم الصورة أكبر من 25 ميجابايت');
+  const objectUrl=URL.createObjectURL(file);
   try {
-    const raw = localStorage.getItem(storageKey(id));
-    if (!raw) return { ...blank, stamps: [] };
-    const stored = JSON.parse(raw) as Partial<CardData>;
-    return {
-      target: Math.max(1, Math.min(30, Number(stored.target) || 4)),
-      rewardType: ['percentage', 'amount', 'gift', 'none'].includes(String(stored.rewardType)) ? stored.rewardType! : 'none',
-      rewardValue: String(stored.rewardValue ?? ''),
-      rewardNote: String(stored.rewardNote ?? ''),
-      stamps: Array.isArray(stored.stamps) ? stored.stamps.filter(s => !!s?.id) : [],
-    };
-  } catch { return { ...blank, stamps: [] }; }
+    const image=new Image();
+    await new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=()=>reject(new Error('تعذر قراءة الصورة'));image.src=objectUrl;});
+    const scale=Math.min(1,720/image.width,720/image.height);
+    const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    const ctx=canvas.getContext('2d');if(!ctx)throw new Error('تعذر معالجة الصورة');
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('تعذر ضغط الصورة')),'image/jpeg',0.78));
+  }finally{URL.revokeObjectURL(objectUrl);}
 }
-const cleanFilename = (s: string) => s.replace(/[\\/:*?"<>|]/g, '-').slice(0, 75);
-
-export function CustomerVipCard({ customerId, customerName, customerPhone = '', jobs = [] }: {
-  customerId: string; customerName: string; customerPhone?: string; jobs?: CustomerJob[];
-}) {
-  const [card, setCard] = useState<CardData>(() => readCard(customerId));
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
-  const [jobToApprove, setJobToApprove] = useState('');
-  const previewRef = useRef<HTMLDivElement>(null);
-  const [loadedId, setLoadedId] = useState(customerId);
-
-  useEffect(() => {
-    setCard(readCard(customerId));
-    setLoadedId(customerId);
-    setJobToApprove('');
-  }, [customerId]);
-  useEffect(() => {
-    if (loadedId !== customerId) return;
-    try { localStorage.setItem(storageKey(customerId), JSON.stringify(card)); }
-    catch { setStatus('مساحة التخزين ممتلئة. خذ نسخة احتياطية قبل إضافة أختام أخرى.'); }
-  }, [customerId, card, loadedId]);
-
-  const progress = Math.min(card.stamps.length, card.target);
-  const approvedJobs = useMemo(() => new Set(card.stamps.map(s => s.jobId).filter(Boolean)), [card.stamps]);
-  const eligibleJobs = jobs.filter(j => !!j.id && !approvedJobs.has(j.id));
-  const reward = card.rewardType === 'percentage' && card.rewardValue ? `خصم ${card.rewardValue}%`
-    : card.rewardType === 'amount' && card.rewardValue ? `خصم ${card.rewardValue} ريال`
-    : card.rewardType === 'gift' ? (card.rewardNote.trim() || 'مكافأة يحددها صاحب الخدمة')
-    : 'تُحدد المكافأة من الإدارة';
-
-  const message = `🏗️ *BAKR PRO VIP* 👑\n\nعميلنا العزيز *${customerName}*،\nشكراً لثقتك بخدمات تأجير الكرينات والبوم ترك.\n\n🎫 هذه بطاقة الولاء الخاصة بك.\n⭐ أختامك الحالية: *${progress} من ${card.target}*\n🎁 مكافأتك عند اكتمال الأختام: *${reward}*\n\nيُضاف ختم بعد كل عملية تأجير مؤهلة يعتمدها صاحب الخدمة. وتخضع المكافأة لشروط بطاقتك.\n\n📄 أرفقنا لك بطاقة VIP بصيغة PDF للاحتفاظ بها.\n\nBAKR PRO – خميس مشيط وأبها وعسير`;
-
-  function addManualStamp() {
-    if (!window.confirm(`إضافة ختم يدوي للعميل ${customerName}؟`)) return;
-    setCard(prev => ({ ...prev, stamps: [...prev.stamps, { id: makeStampId(), kind: 'manual', date: new Date().toISOString(), note: 'ختم يدوي معتمد' }] }));
-  }
-  function approveJob() {
-    if (!jobToApprove || approvedJobs.has(jobToApprove)) return;
-    const job = jobs.find(j => j.id === jobToApprove);
-    if (!job || !window.confirm('تأكد أن العمل مكتمل ومؤهل للختم. هل تريد اعتماده؟')) return;
-    setCard(prev => {
-      if (prev.stamps.some(s => s.jobId === jobToApprove)) return prev;
-      return { ...prev, stamps: [...prev.stamps, { id: makeStampId(), kind: 'job', jobId: jobToApprove, date: new Date().toISOString(), note: job.jobType || 'مشوار معتمد' }] };
-    });
-    setJobToApprove('');
-  }
-  function removeLast() {
-    if (!card.stamps.length || !window.confirm('إلغاء آخر ختم مسجل لهذا العميل؟')) return;
-    setCard(prev => ({ ...prev, stamps: prev.stamps.slice(0, -1) }));
-  }
-
-  async function makePdf() {
-    if (!previewRef.current) throw new Error('لا توجد بطاقة جاهزة');
-    // Render the card at a stable design width, not at the narrow phone width.
-    // Its natural height is measured after layout so the last line cannot be cropped.
-    const element = previewRef.current;
-    const canvas = await html2canvas(element, {
-      scale: 2,
-      backgroundColor: '#fcfaf5',
-      useCORS: true,
-      scrollX: 0,
-      scrollY: -window.scrollY,
-      windowWidth: 720,
-      onclone(doc) {
-        const clone = doc.getElementById('bakr-vip-export-card');
-        if (clone) {
-          clone.style.width = '560px';
-          clone.style.maxWidth = '560px';
-          clone.style.height = 'auto';
-          clone.style.maxHeight = 'none';
-          clone.style.overflow = 'visible';
-          clone.style.boxShadow = 'none';
-          clone.style.margin = '0';
-        }
-      },
-    });
-    if (!canvas.width || !canvas.height) throw new Error('تعذر تصوير البطاقة');
-    const image = canvas.toDataURL('image/png');
-    const pdfWidth = 112;
-    const padding = 3;
-    const imageW = pdfWidth - padding * 2;
-    const imageH = imageW * canvas.height / canvas.width;
-    const pdfHeight = imageH + padding * 2;
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pdfWidth, pdfHeight], compress: true });
-    pdf.addImage(image, 'PNG', padding, padding, imageW, imageH, undefined, 'FAST');
-    return pdf;
-  }
-  // A single user action prepares a PDF and its explanatory caption.
-  // Android's native share sheet lets the user select WhatsApp and confirm the recipient.
-  // The public Capacitor Share API cannot force a specific WhatsApp conversation.
-  async function shareVipCard() {
-    if (busy) return;
-    setBusy(true);
-    setStatus('جاري تجهيز بطاقة PDF ورسالة العميل...');
-    try {
-      const pdf = await makePdf();
-      const name = `BAKR-PRO-VIP-${cleanFilename(customerName)}.pdf`;
-      const base64 = pdf.output('datauristring').split(',')[1];
-      const file = await Filesystem.writeFile({
-        directory: Directory.Cache,
-        path: name,
-        data: base64,
-        recursive: true,
-      });
-      // Not every share target preserves both caption and attachment; make the text
-      // available to copy if WhatsApp drops the caption.
-      await Share.share({
-        title: `بطاقة VIP - ${customerName}`,
-        text: message,
-        url: file.uri,
-        dialogTitle: `مشاركة بطاقة VIP مع ${customerName}`,
-      });
-      setStatus('اختر واتساب ثم محادثة العميل، وتأكد أن ملف PDF والرسالة موجودان قبل الإرسال. إن اختفى النص، استخدم «نسخ الرسالة».');
-    } catch (error) {
-      console.error('BAKR VIP SHARE:', error);
-      setStatus('تعذرت المشاركة. تأكد من توفر تطبيق واتساب وصلاحية مشاركة الملفات.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function copyMessage() {
-    try {
-      await navigator.clipboard.writeText(message);
-      setStatus('تم نسخ رسالة البطاقة. الصقها في محادثة العميل إذا لم تظهر مع PDF.');
-    } catch {
-      setStatus('تعذر نسخ الرسالة تلقائياً على هذا الجهاز.');
-    }
-  }
-
-  const fieldClass = 'w-full rounded-xl border border-white/15 bg-[#111f33] text-white px-3 py-2.5 text-sm outline-none focus:border-amber-400';
-  return (
-    <section dir="rtl" className="my-5 space-y-3">
-      <div className="flex items-center gap-2 text-amber-300 text-base font-bold"><Crown size={20} /> بطاقة الولاء الرقمية • BAKR PRO VIP</div>
-      {/* The approved navy/cream/gold preview; no forced aspect ratio or fixed height. */}
-      <div
-        id="bakr-vip-export-card"
-        ref={previewRef}
-        dir="rtl"
-        style={{
-          width: '100%', maxWidth: 560, margin: '0 auto', color: '#17263a',
-          background: '#fcfaf5', border: '1px solid #d6c29a', borderRadius: 22,
-          boxSizing: 'border-box', overflow: 'hidden', fontFamily: 'Arial, sans-serif',
-          lineHeight: 1.55, overflowWrap: 'anywhere', boxShadow: '0 8px 25px #00000024',
-        }}
-      >
-        <div style={{ background: '#101f32', color: '#fff', padding: '22px 22px 20px', borderBottom: '4px solid #c8a365' }}>
-          <div dir="ltr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 20 }}>
-            <div style={{ textAlign: 'left' }}>
-              <div style={{ fontSize: 24, lineHeight: 1.1, fontWeight: 900, letterSpacing: 1.2 }}>
-                BAKR <span style={{ color: '#d9b879' }}>PRO</span>
-              </div>
-              <div style={{ color: '#b4c2d2', fontSize: 9, letterSpacing: 2.1, marginTop: 5 }}>CUSTOMER PRIVILEGES</div>
-            </div>
-            <div style={{ color: '#e8cf9c', border: '1px solid #9c8052', borderRadius: 6, padding: '5px 10px', fontSize: 12, fontWeight: 800, letterSpacing: 1.1, whiteSpace: 'nowrap' }}>VIP GOLD</div>
-          </div>
-          <div style={{ fontSize: 13, color: '#d9b879', fontWeight: 700 }}>بطاقة الولاء الرقمية</div>
-          <div style={{ marginTop: 5, color: '#bac8d7', fontSize: 12 }}>العميل المميز</div>
-          <div style={{ marginTop: 1, fontSize: 29, fontWeight: 900, lineHeight: 1.35, wordBreak: 'break-word' }}>{customerName}</div>
-          <div style={{ color: '#c6d1dd', fontSize: 12, marginTop: 9 }}>تأجير كرينات وبوم ترك</div>
-        </div>
-        <div style={{ padding: '19px 20px 17px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <div>
-              <div style={{ fontSize: 17, color: '#17263a', fontWeight: 900 }}>رصيد الأختام</div>
-              <div style={{ fontSize: 11, color: '#687383', marginTop: 2 }}>كل خدمة معتمدة تقرّبك من مكافأتك</div>
-            </div>
-            <div dir="ltr" style={{ fontSize: 16, color: '#657283', whiteSpace: 'nowrap', fontWeight: 700 }}>
-              <span style={{ color: '#17263a', fontWeight: 900, fontSize: 29 }}>{progress}</span> / {card.target}
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 9, marginTop: 16 }}>
-            {Array.from({ length: card.target }, (_, i) => {
-              const earned = i < progress;
-              return (
-                <div key={i} style={{ minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-                  <div style={{ width: '100%', maxWidth: 90, aspectRatio: '1 / 1', borderRadius: '50%', background: earned ? '#f3e8cf' : '#f0f1ef', border: earned ? '2px solid #b18a49' : '1px dashed #9da8b0', boxSizing: 'border-box', position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: 7 }}>
-                    <img src={iconImage} alt="كرين" style={{ display: 'block', width: '100%', height: '75%', objectFit: 'contain', opacity: earned ? 1 : .23, filter: earned ? 'none' : 'grayscale(1)' }} />
-                    {earned && <span style={{ position: 'absolute', bottom: 0, left: 0, background: '#1e6451', color: '#fff', border: '2px solid #fcfaf5', borderRadius: '50%', width: 21, height: 21, lineHeight: '17px', textAlign: 'center', fontSize: 12, fontWeight: 900 }}>✓</span>}
-                  </div>
-                  <span style={{ color: earned ? '#79602f' : '#727e89', fontSize: 10, fontWeight: earned ? 800 : 400 }}>{earned ? 'مكتمل' : `ختم ${i + 1}`}</span>
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ height: 5, borderRadius: 6, background: '#e2e2df', marginTop: 15 }}>
-            <div style={{ height: '100%', width: `${Math.min(100, (progress / card.target) * 100)}%`, background: '#b18a49', borderRadius: 6 }} />
-          </div>
-          <div style={{ color: '#425368', fontSize: 12, fontWeight: 700, marginTop: 7 }}>
-            {progress >= card.target ? 'اكتملت الأختام — المكافأة حسب شروط البطاقة' : `متبقي ${card.target - progress} من الأختام للحصول على المكافأة`}
-          </div>
-          <div style={{ marginTop: 19, background: '#f1e7d3', border: '1px solid #d1b47b', borderRadius: 12, padding: '15px 15px 13px' }}>
-            <div style={{ fontSize: 11, color: '#765b2d', fontWeight: 800 }}>مكافأة العضوية</div>
-            <div style={{ fontSize: 28, fontWeight: 900, color: '#17263a', lineHeight: 1.3, marginTop: 4 }}>{reward}</div>
-            <div style={{ fontSize: 12, color: '#5f533e', marginTop: 7 }}>عند اكتمال الأختام وفق الشروط المحددة</div>
-            {card.rewardNote.trim() && card.rewardType !== 'gift' && <div style={{ fontSize: 11, color: '#5f533e', marginTop: 5 }}>{card.rewardNote.trim()}</div>}
-          </div>
-          <div style={{ marginTop: 16, fontSize: 11, lineHeight: 1.65, color: '#4f5c6b' }}>
-            <div style={{ color: '#24364a', fontWeight: 800, fontSize: 12, marginBottom: 4 }}>شروط الاستفادة</div>
-            <div>يُضاف ختم لكل عملية تأجير مؤهلة ومكتملة ومعتمدة. تخضع المكافأة لاعتماد صاحب الخدمة.</div>
-          </div>
-        </div>
-        <div style={{ background: '#101f32', color: '#e8cf9c', padding: '12px 16px', textAlign: 'center', fontSize: 11, lineHeight: 1.6 }}>
-          <div style={{ color: '#fff', fontWeight: 700 }}>شكراً لثقتكم بنا</div>
-          <div style={{ marginTop: 2 }}>خميس مشيط · أبها · عسير والمناطق المجاورة</div>
-        </div>
+const ui:Record<string,React.CSSProperties>={
+  goldButton:{background:'linear-gradient(135deg,#e4c17b,#99703b)',border:'1px solid #f5d899',borderRadius:13,color:'#081b2e',padding:'11px 14px',fontWeight:900,cursor:'pointer',fontFamily:'inherit'},
+  darkButton:{background:'#173550',border:'1px solid #9b824f',borderRadius:12,color:'#f4d89b',padding:'9px 12px',cursor:'pointer',fontFamily:'inherit'},
+};
+export default function BakrUltraMenu({open,onClose,onNavigate,items}:Props){
+  const [group,setGroup]=useState('الكل');
+  const [query,setQuery]=useState('');
+  const [active,setActive]=useState(0);
+  const [edit,setEdit]=useState(false);
+  const [images,setImages]=useState<Record<string,string>>({});
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const touchX=useRef<number|null>(null);
+  const imageUrls=useRef<Record<string,string>>({});
+  const inputRef=useRef<HTMLInputElement>(null);
+  const [selectedForUpload,setSelectedForUpload]=useState('');
+  const groups=useMemo(()=>['الكل',...Array.from(new Set(items.map(x=>x.group)))],[items]);
+  const filtered=useMemo(()=>items.filter(x=>(group==='الكل'||x.group===group)&&[x.label,x.hint||'',x.group].some(s=>s.toLowerCase().includes(query.trim().toLowerCase()))),[items,group,query]);
+  const selected=filtered.length?filtered[((active%filtered.length)+filtered.length)%filtered.length]:null;
+  useEffect(()=>{setActive(0)},[group,query]);
+  useEffect(()=>{
+    let alive=true;
+    getAllImages().then(blobs=>{
+      if(!alive)return;
+      const next:Record<string,string>={};
+      Object.entries(blobs).forEach(([id,blob])=>{const url=URL.createObjectURL(blob);imageUrls.current[id]=url;next[id]=url;});
+      setImages(next);
+    }).catch(e=>{if(alive)setError('تعذر قراءة الصور المحفوظة: '+String(e));});
+    return ()=>{alive=false;Object.values(imageUrls.current).forEach(url=>URL.revokeObjectURL(url));imageUrls.current={};};
+  },[]);
+  useEffect(()=>{if(!open)return;const handle=(e:KeyboardEvent)=>{if(e.key==='Escape')onClose();if(e.key==='ArrowLeft')setActive(n=>n+1);if(e.key==='ArrowRight')setActive(n=>n-1);};window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle)},[open,onClose]);
+  if(!open)return null;
+  const go=(item:BakrMenuItem)=>{if(edit)return;onClose();onNavigate(item.to)};
+  const updateImage=async(file?:File)=>{
+    if(!file||!selectedForUpload)return;
+    setBusy(true);setError('');
+    try{const blob=await shrinkImage(file);await saveStoredImage(selectedForUpload,blob);const old=imageUrls.current[selectedForUpload];if(old)URL.revokeObjectURL(old);const url=URL.createObjectURL(blob);imageUrls.current[selectedForUpload]=url;setImages(prev=>({...prev,[selectedForUpload]:url}));}
+    catch(e){setError(e instanceof Error?e.message:'تعذر حفظ الصورة');}
+    finally{setBusy(false);if(inputRef.current)inputRef.current.value='';}
+  };
+  const resetImage=async(id:string)=>{setBusy(true);setError('');try{await saveStoredImage(id,null);if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);delete imageUrls.current[id];setImages(prev=>{const next={...prev};delete next[id];return next;});}catch{setError('تعذر استعادة الصورة الأصلية');}finally{setBusy(false);}};
+  const choose=(id:string)=>{setSelectedForUpload(id);inputRef.current?.click();};
+  return <div dir="rtl" role="dialog" aria-modal="true" aria-label="مركز التحكم الذكي BAKR PRO" style={{position:'fixed',inset:0,zIndex:25000,background:'radial-gradient(ellipse at 50% 20%,#244a69 0%,#07192d 50%,#020b16 100%)',color:'#fff',fontFamily:'Tahoma,Arial,sans-serif',overflowY:'auto',padding:'max(18px,env(safe-area-inset-top)) 14px 90px',boxSizing:'border-box'}}>
+    <div style={{maxWidth:720,margin:'0 auto'}}>
+      <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12}}>
+        <button type="button" onClick={onClose} aria-label="إغلاق" style={ui.darkButton}><X size={22}/></button>
+        <div style={{textAlign:'center'}}><div style={{fontSize:23,fontWeight:950,color:'#f0cb80',letterSpacing:2}}>BAKR PRO <span style={{fontSize:11,verticalAlign:'middle',border:'1px solid #e7c078',borderRadius:8,padding:'3px 6px'}}>ULTRA</span></div><div style={{fontSize:11,color:'#b5c9dc',marginTop:5}}>مركز التحكم الذكي 360°</div></div>
+        <button type="button" onClick={()=>setEdit(v=>!v)} style={edit?ui.goldButton:ui.darkButton} aria-label="تخصيص الصور"><Settings2 size={19}/></button>
+      </header>
+      <div style={{display:'flex',alignItems:'center',gap:9,margin:'20px 0 14px',background:'#0d2943',border:'1px solid #b68f54',borderRadius:15,padding:'9px 12px'}}><Search size={19} color="#e6c07a"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ابحث عن أي قسم..." style={{flex:1,minWidth:0,color:'#fff',background:'transparent',border:0,outline:0,fontSize:14,fontFamily:'inherit'}}/></div>
+      <div style={{display:'flex',gap:7,overflowX:'auto',paddingBottom:9}}>{groups.map(g=><button key={g} type="button" onClick={()=>setGroup(g)} style={{...(group===g?ui.goldButton:ui.darkButton),whiteSpace:'nowrap',fontSize:12,padding:'9px 12px'}}>{g}</button>)}</div>
+      <div style={{textAlign:'center',color:'#e6c582',fontSize:12,marginTop:8}}><Sparkles size={14} style={{verticalAlign:'middle'}}/> اسحب البطاقات يمين أو يسار</div>
+      <div onTouchStart={e=>{touchX.current=e.touches[0]?.clientX??null}} onTouchEnd={e=>{if(touchX.current===null)return;const dx=(e.changedTouches[0]?.clientX??touchX.current)-touchX.current;if(Math.abs(dx)>35)setActive(n=>n+(dx<0?1:-1));touchX.current=null;}} style={{height:310,perspective:'900px',position:'relative',overflow:'hidden',touchAction:'pan-y',display:'flex',justifyContent:'center',alignItems:'center'}}>
+        {filtered.length===0?<div style={{color:'#bacbdb'}}>لا توجد أقسام مطابقة</div>:filtered.map((item,i)=>{
+          let delta=i-(((active%filtered.length)+filtered.length)%filtered.length);
+          if(delta>filtered.length/2)delta-=filtered.length;
+          if(delta< -filtered.length/2)delta+=filtered.length;
+          if(Math.abs(delta)>2)return null;
+          const Icon=item.icon;const image=images[item.id]||item.defaultImage;
+          return <button type="button" key={item.id} onClick={()=>{if(delta===0)go(item);else setActive(n=>n+delta)}} style={{position:'absolute',width:'min(60vw,230px)',height:240,background:'linear-gradient(155deg,#214b6a,#081b30 85%)',border:`${delta===0?2:1}px solid ${delta===0?'#f2d38d':'#806d51'}`,borderRadius:23,boxShadow:delta===0?'0 0 35px #c49a574a,0 18px 30px #000a':'0 15px 25px #0009',transform:`translateX(${-delta*73}%) translateZ(${-Math.abs(delta)*130}px) rotateY(${delta*24}deg) scale(${delta===0?1:.86})`,opacity:Math.abs(delta)===2?.45:1,zIndex:10-Math.abs(delta),transition:'transform .45s cubic-bezier(.2,.8,.2,1),opacity .4s',color:'#fff',padding:12,fontFamily:'inherit',cursor:'pointer',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:9}}>
+            {image?<img src={image} alt="" style={{height:143,width:'100%',objectFit:'cover',borderRadius:15,border:'1px solid #cda768'}} onError={e=>{e.currentTarget.style.display='none'}}/>:<div style={{height:143,width:'100%',display:'grid',placeItems:'center',background:'#173d5b',borderRadius:15}}><Icon size={66} strokeWidth={1.4}/></div>}
+            <strong style={{fontSize:15}}>{item.label}</strong><span style={{fontSize:10,color:'#b6c9da'}}>{item.hint}</span>
+          </button>;
+        })}
       </div>
-      <div className="p-4 rounded-2xl border border-amber-400/25 bg-[#0a1728] space-y-3">
-        <div className="text-sm font-bold text-white flex gap-2 items-center"><ShieldCheck size={17} className="text-amber-300" /> إدارة البطاقة — للمدير فقط</div>
-        <label className="block text-xs text-slate-300">عدد الأختام المطلوب
-          <input className={fieldClass + ' mt-1'} type="number" min={1} max={30} inputMode="numeric" value={card.target} onChange={e => setCard(c => ({ ...c, target: Math.max(1, Math.min(30, Number(e.target.value) || 1)) }))} />
-        </label>
-        <label className="block text-xs text-slate-300">نوع المكافأة
-          <select className={fieldClass + ' mt-1'} value={card.rewardType} onChange={e => setCard(c => ({ ...c, rewardType: e.target.value as CardData['rewardType'] }))}>
-            <option value="none">بدون خصم حتى أحدده</option><option value="percentage">خصم بالنسبة المئوية</option><option value="amount">خصم بمبلغ ريال</option><option value="gift">مكافأة / خدمة خاصة</option>
-          </select>
-        </label>
-        {(card.rewardType === 'percentage' || card.rewardType === 'amount') && <label className="block text-xs text-slate-300">{card.rewardType === 'percentage' ? 'نسبة الخصم %' : 'قيمة الخصم بالريال'}
-          <input className={fieldClass + ' mt-1'} type="number" min={0} max={card.rewardType === 'percentage' ? 100 : undefined} inputMode="decimal" value={card.rewardValue} onChange={e => setCard(c => ({ ...c, rewardValue: e.target.value }))} placeholder="أنت تحدد" />
-        </label>}
-        <label className="block text-xs text-slate-300">المكافأة أو شروطها (اختياري)
-          <input className={fieldClass + ' mt-1'} value={card.rewardNote} onChange={e => setCard(c => ({ ...c, rewardNote: e.target.value }))} placeholder="مثال: على التأجير القادم" />
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={addManualStamp} className="flex items-center justify-center gap-1 rounded-xl bg-amber-400 text-[#071527] text-sm font-bold p-3"><Plus size={17}/> إضافة ختم</button>
-          <button type="button" onClick={removeLast} disabled={!card.stamps.length} className="flex items-center justify-center gap-1 rounded-xl bg-white/10 text-white text-sm font-bold p-3 disabled:opacity-40"><Minus size={17}/> إلغاء آخر ختم</button>
-        </div>
-        <div className="rounded-xl bg-[#14243b] p-3 space-y-2">
-          <div className="text-xs font-bold text-slate-200">اعتماد ختم من عمل العميل (بعد اكتماله)</div>
-          <select className={fieldClass} value={jobToApprove} onChange={e => setJobToApprove(e.target.value)}>
-            <option value="">اختر عملاً لم يعتمد له ختم</option>
-            {eligibleJobs.map(j => <option key={j.id} value={j.id}>{j.date || ''} — {j.jobType || 'عمل'} — {j.workAmount ?? 0} ر.س</option>)}
-          </select>
-          <button type="button" disabled={!jobToApprove} onClick={approveJob} className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-700 text-white text-sm font-bold p-2.5 disabled:opacity-40"><Check size={16}/> اعتماد ختم لهذا العمل</button>
-          <p className="text-xs text-slate-400">لا تُحتسب نفس العملية مرتين. لا يعني دفع قيمة العمل اكتماله؛ أنت تعتمد العمل بعد التأكد.</p>
-        </div>
-        <button type="button" onClick={shareVipCard} disabled={busy} className="rounded-xl w-full bg-gradient-to-l from-emerald-600 to-[#165b49] border border-emerald-300/20 text-white p-4 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50">
-          <Share2 size={19}/>{busy ? 'جاري تجهيز PDF والرسالة...' : 'إرسال بطاقة VIP للعميل (PDF + رسالة)'}
-        </button>
-        {customerPhone && <p className="text-xs text-emerald-200 text-center">رقم العميل المحفوظ: <b dir="ltr">{customerPhone}</b> — اختر محادثته من واتساب عند المشاركة.</p>}
-        <button type="button" onClick={copyMessage} className="w-full text-xs text-slate-300 underline underline-offset-4 py-1">نسخ رسالة البطاقة عند الحاجة</button>
-        <div className="text-xs text-slate-400 flex items-center gap-2"><Save size={15}/> يتم حفظ إعدادات البطاقة والأختام محلياً على هذا الجهاز فقط</div>
-        {status && <div className="text-xs text-amber-200" role="status">{status}</div>}
-      </div>
-    </section>
-  );
-}
+      <div style={{display:'flex',justifyContent:'center',alignItems:'center',gap:18}}><button type="button" style={ui.darkButton} onClick={()=>setActive(n=>n-1)} aria-label="السابق"><ChevronRight size={21}/></button><span style={{fontSize:12,color:'#e4c481'}}>{filtered.length?((active%filtered.length+filtered.length)%filtered.length)+1:0} / {filtered.length}</span><button type="button" style={ui.darkButton} onClick={()=>setActive(n=>n+1)} aria-label="التالي"><ChevronLeft size={21}/></button></div>
+      {selected&&<div style={{textAlign:'center',marginTop:20}}><button type="button" onClick={()=>go(selected)} disabled={edit} style={{...ui.goldButton,minWidth:200,opacity:edit?.5:1}}>فتح {selected.label}</button></div>}
+      {edit&&selected&&<div style={{border:'1px solid #c7a264',borderRadius:18,background:'#0e2942',padding:15,marginTop:20,display:'grid',gap:11}}><strong style={{color:'#f3d28e'}}>تخصيص صورة: {selected.label}</strong><p style={{fontSize:12,color:'#bcd0df',margin:0}}>اختر صورة من المعرض. تحفظ داخل IndexedDB، وليس في مساحة localStorage المحدودة.</p><div style={{display:'flex',gap:9,flexWrap:'wrap'}}><button type="button" disabled={busy} style={ui.goldButton} onClick={()=>choose(selected.id)}><ImagePlus size={16} style={{verticalAlign:'middle'}}/> {busy?'جارٍ الحفظ...':'تغيير الصورة'}</button><button type="button" disabled={busy||!images[selected.id]} style={ui.darkButton} onClick={()=>void resetImage(selected.id)}><RotateCcw size={16} style={{verticalAlign:'middle'}}/> الأصلية</button><button type="button" style={ui.darkButton} onClick={()=>setEdit(false)}><Check size={16} style={{verticalAlign:'middle'}}/> تم</button></div></div>}
+      {error&&<p role="alert" style={{color:'#ffb4b4',fontSize:12,textAlign:'center'}}>{error}</p>}
+      <input ref={inputRef} type="file" accept="image/*" style={{display:'none'}} onChange={e=>void updateImage(e.target.files?.[0])}/>
+      <p style={{textAlign:'center',fontSize:11,color:'#8faabd',marginTop:23}}>جميع أقسام التطبيق محفوظة، وتغيير الصور لا يمس البيانات المالية.</p>
+    </div>
+  </div>;
+    }
