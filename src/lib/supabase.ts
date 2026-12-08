@@ -122,3 +122,39 @@ class Query {
 }
 export const supabase={from:(table:string)=>new Query(table)};
 export const OFFLINE_DB_KEY=KEY;
+
+
+// Backup access uses the same serialized queue as ordinary database writes.
+function queuedBackupOperation<T>(action: () => Promise<T>): Promise<T> {
+  const result = queue.then(action, action);
+  queue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+export function validateOfflineDatabase(value: unknown): DB {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('محتوى قاعدة البيانات غير صالح');
+  }
+  const db = value as DB;
+  for (const table of TABLES) {
+    if (!Object.prototype.hasOwnProperty.call(db, table) || !Array.isArray(db[table])) {
+      throw new Error(`جدول غير صالح في النسخة: ${table}`);
+    }
+  }
+  for (const [table, rows] of Object.entries(db)) {
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+      throw new Error(`سجلات غير صالحة في الجدول: ${table}`);
+    }
+  }
+  return db;
+}
+
+export function readOfflineDatabaseForBackup(): Promise<DB> {
+  return queuedBackupOperation(async () => validateOfflineDatabase(await load()));
+}
+
+export function restoreOfflineDatabaseFromBackup(value: unknown): Promise<void> {
+  return queuedBackupOperation(async () => {
+    await save(validateOfflineDatabase(value));
+  });
+}

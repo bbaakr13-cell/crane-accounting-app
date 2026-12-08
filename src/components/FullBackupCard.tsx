@@ -31,11 +31,12 @@ export function FullBackupCard() {
     try {
       const text=await file.text();
       const backup=parseFullBackup(text);
+      if (backup.format !== 'bakr-pro-full-v2') throw new Error('هذه نسخة قديمة قد لا تشمل قاعدة الحسابات. احتفظ بها ولا تستبدل بياناتك الحالية بها.');
       if(!window.confirm(`استعادة نسخة BAKR PRO بتاريخ ${new Date(backup.createdAt).toLocaleString('ar-SA')}؟\nستُستبدل البيانات الحالية، وسيتم إنشاء نسخة أمان على الجهاز قبل الاستعادة.`))return;
       if(!window.confirm('تأكيد أخير: هل تريد استبدال بيانات التطبيق الحالية فعلاً؟'))return;
       await restoreFullBackup(backup);
       alert('✅ تمت الاستعادة بنجاح. سيتم إعادة فتح التطبيق الآن.');window.location.reload();
-    }catch(err){console.error(err);setStatus(`❌ ${err instanceof Error?err.message:'فشلت الاستعادة، لم تُستبدل البيانات'}`)}
+    }catch(err){console.error(err);setStatus(`❌ ${err instanceof Error?err.message:'فشلت الاستعادة؛ راجع نسخة الأمان قبل إعادة المحاولة'}`)}
     finally {setBusy(false);}
   }
   const cardStyle:React.CSSProperties={background:'linear-gradient(145deg,#11243d,#081323)',border:'1px solid rgba(222,183,98,.5)',boxShadow:'0 16px 40px rgba(0,0,0,.28)',padding:18,borderRadius:23,margin:'14px 0 20px'};
@@ -53,11 +54,11 @@ export function FullBackupCard() {
       <p style={{color:'#dbe4f3',fontSize:13,lineHeight:1.8}}>تقرير منسق بالعربي لجميع المعلومات النصية والأرقام، للاطلاع والطباعة والإرسال. <b>ملف PDF لا يعيد البيانات للتطبيق.</b></p>
       <button type="button" disabled={busy} onClick={exportPdf} style={{...btn,width:'100%',background:'#d4a94c',border:'none',color:'#101827'}}>{busy?<Loader2 size={19}/>:<FileText size={19}/>} حفظ ومشاركة PDF الشامل</button>
     </> : <>
-      <p style={{color:'#dbe4f3',fontSize:13,lineHeight:1.8}}>ملف JSON واحد لحفظ سجلات السواقين والكرينات والحسابات والفواتير والمشاوير وأي بيانات محفوظة داخل التطبيق، واستعادتها على جهاز آخر.</p>
+      <p style={{color:'#dbe4f3',fontSize:13,lineHeight:1.8}}>ملف JSON يشمل بيانات التخزين المحلي وقاعدة الحسابات الحالية IndexedDB. احتفظ بنسخة خارج الجوال قبل أي تحديث.</p>
       <button type="button" disabled={busy} onClick={exportBackup} style={{...btn,width:'100%',background:'#d4a94c',border:'none',color:'#101827',marginBottom:9}}>{busy?<Loader2 size={19}/>:<Save size={19}/>} حفظ نسخة شاملة ومشاركتها</button>
       <button type="button" disabled={busy} onClick={()=>input.current?.click()} style={{...btn,width:'100%',background:'rgba(255,255,255,.04)',border:'1px solid #64748b',color:'#f8fafc'}}><FolderOpen size={18}/> استعادة من ملف JSON محفوظ</button>
       <input ref={input} type="file" accept=".json,application/json" style={{display:'none'}} onChange={importBackup} />
-      <p style={{color:'#f8d98a',fontSize:12,lineHeight:1.8,marginTop:13}}>مهم: اختر Google Drive عند الحفظ وتأكد من ظهور الملف هناك. النسخة تشمل البيانات المحلية، ولا تشمل الملفات الخارجية أو الصور غير المخزنة داخل بيانات التطبيق.</p>
+      <p style={{color:'#f8d98a',fontSize:12,lineHeight:1.8,marginTop:13}}>مهم: اختر Google Drive عند الحفظ وتأكد من ظهور الملف هناك. النسخة تشمل LocalStorage وIndexedDB، ولا تشمل الملفات الخارجية أو الصور غير المخزنة داخلهما. النسخ القديمة لا تحتوي بالضرورة على قاعدة الحسابات الحالية.</p>
     </>}
     {(progress||status)&&<div role="status" style={{marginTop:14,padding:11,borderRadius:10,background:'rgba(255,255,255,.07)',lineHeight:1.8,fontSize:13,color:'#fff'}}>{progress||status}</div>}
   </section>;

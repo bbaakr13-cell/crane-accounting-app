@@ -3,17 +3,22 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { OFFLINE_DB_KEY, readOfflineDatabaseForBackup, restoreOfflineDatabaseFromBackup, validateOfflineDatabase } from './supabase';
+import { withoutRecycleAutoGuard } from './recycleBin';
 
 /** Local BAKR PRO data only; secret authentication keys are intentionally excluded. */
 export type FullBackup = {
   app: 'BAKR PRO';
-  format: 'bakr-pro-full-v1';
+  format: 'bakr-pro-full-v1' | 'bakr-pro-full-v2';
   createdAt: string;
   items: number;
   checksum: string;
   data: Record<string, string>;
 };
-const fullFormat = 'bakr-pro-full-v1';
+const fullFormat = 'bakr-pro-full-v2';
+const legacyFormat = 'bakr-pro-full-v1';
+// Reserved envelope key, never written into localStorage.
+const DB_SNAPSHOT_KEY = 'bakr_pro_backup_indexeddb_snapshot_v1';
 const secretKey = /(?:^|[_:\-])(token|password|passwd|secret|oauth|auth|session|credential|privatekey|apikey|refresh|biometric|pin)(?:$|[_:\-])/i;
 const externalAuthKey = /^(sb-|supabase\.auth|firebase:auth|google[_-]?oauth)/i;
 const privateAppKeys = /^(?:baakr_pro_(?:lock_|recovery_)|bakr_drive_|baakr_pro_last_backup_at)/i;
@@ -23,10 +28,10 @@ function exportable(key: string) {
   return !secretKey.test(key) && !externalAuthKey.test(key) && !privateAppKeys.test(key);
 }
 function dataSnapshot() {
-  const data: Record<string,string> = {};
+  const data: Record<string,string> = Object.create(null);
   for (let i=0;i<localStorage.length;i++) {
     const key = localStorage.key(i);
-    if (key && exportable(key)) {
+    if (key && key !== DB_SNAPSHOT_KEY && exportable(key)) {
       const value=localStorage.getItem(key);
       if (value !== null) data[key]=value;
     }
@@ -40,8 +45,12 @@ function checksum(data: Record<string,string>) {
   for(let i=0;i<text.length;i++) { h^=text.charCodeAt(i); h=Math.imul(h,16777619); }
   return (h>>>0).toString(16).padStart(8,'0');
 }
-export function makeFullBackup(): FullBackup {
-  const data=dataSnapshot();
+export async function makeFullBackup(): Promise<FullBackup> {
+  const db = await readOfflineDatabaseForBackup();
+  const local = dataSnapshot();
+  // Old migrated data can be stale. Keep it in localStorage, but export the
+  // actual current database separately, with no stale duplicate in the report.
+  const data = Object.fromEntries(Object.entries({ ...local, [DB_SNAPSHOT_KEY]: JSON.stringify(db) }).sort(([a],[b]) => a.localeCompare(b)));
   return {app:appLabel,format:fullFormat,createdAt:new Date().toISOString(),items:Object.keys(data).length,checksum:checksum(data),data};
 }
 export function parseFullBackup(text:string): FullBackup {
@@ -49,10 +58,15 @@ export function parseFullBackup(text:string): FullBackup {
   const b: unknown=JSON.parse(text);
   if (!b || typeof b!=='object') throw new Error('ملف غير صالح');
   const o=b as Partial<FullBackup>;
-  if(o.app!==appLabel || o.format!==fullFormat || !o.data || typeof o.data!=='object' || Array.isArray(o.data)) throw new Error('هذه ليست نسخة BAKR PRO الشاملة');
+  if(o.app!==appLabel || (o.format!==fullFormat && o.format!==legacyFormat) || !o.data || typeof o.data!=='object' || Array.isArray(o.data)) throw new Error('هذه ليست نسخة BAKR PRO الشاملة');
   if(Object.keys(o.data).length>40000 || Object.entries(o.data).some(([key,value]) => typeof value!=='string' || !exportable(key))) throw new Error('محتوى النسخة غير صالح');
   const normalized=Object.fromEntries(Object.entries(o.data).sort(([a],[b])=>a.localeCompare(b))) as Record<string,string>;
   if(o.checksum!==checksum(normalized)) throw new Error('ملف النسخة غير مكتمل أو تغيّر محتواه');
+  if (o.format === fullFormat) {
+    if (!Object.prototype.hasOwnProperty.call(normalized, DB_SNAPSHOT_KEY)) throw new Error('النسخة لا تحتوي قاعدة البيانات الحالية');
+    validateOfflineDatabase(JSON.parse(normalized[DB_SNAPSHOT_KEY]));
+    if (o.items !== Object.keys(normalized).length) throw new Error('عدد أقسام النسخة غير مطابق');
+  }
   return o as FullBackup;
 }
 function fileStamp(){return new Date().toISOString().slice(0,19).replace(/[T:]/g,'-');}
@@ -74,29 +88,39 @@ async function saveAndShare(name:string, data:string, mime:string, isBase64:bool
   await Share.share({title:`${appLabel} — ${name}`,text:'اختر Google Drive لحفظ نسخة خارج الجوال',url:result.uri,dialogTitle:'حفظ أو مشاركة الملف'});
 }
 export async function exportFullBackup() {
-  const backup=makeFullBackup();
+  const backup=await makeFullBackup();
   if(backup.items===0) throw new Error('لا توجد بيانات محفوظة للتصدير');
   const name=`BAKR-PRO-FULL-${fileStamp()}.json`;
   await saveAndShare(name,JSON.stringify(backup,null,2),'application/json',false);
   return {name,items:backup.items};
 }
 export async function restoreFullBackup(backup:FullBackup) {
-  // Always verify again, even for callers that did not come from file import.
-  parseFullBackup(JSON.stringify(backup));
-  // First preserve current data BEFORE touching the phone's storage.
-  const before=makeFullBackup();
-  const safeName=`BAKR-PRO-BEFORE-RESTORE-${fileStamp()}.json`;
-  const safeOpts={path:`BAKR_PRO/${safeName}`,data:JSON.stringify(before,null,2),directory:Directory.Data,encoding:Encoding.UTF8,recursive:true};
-  await Filesystem.writeFile(safeOpts);
-  const existing=dataSnapshot();
+  const verified = parseFullBackup(JSON.stringify(backup));
+  // An old export has no authoritative copy of IndexedDB. Never silently
+  // mix old local data with newer financial tables or overwrite them.
+  if (verified.format !== fullFormat) {
+    throw new Error('هذه نسخة قديمة لا تشمل قاعدة الحسابات الحالية. احتفظ بها؛ الاستعادة الشاملة منها غير آمنة.');
+  }
+  const database = validateOfflineDatabase(JSON.parse(verified.data[DB_SNAPSHOT_KEY]));
+  const before = await makeFullBackup();
+  const safeName = `BAKR-PRO-BEFORE-RESTORE-${fileStamp()}-${Date.now()}.json`;
+  const safeText = JSON.stringify(before);
+  const safeOpts = {path:`BAKR_PRO/${safeName}`,directory:Directory.Data,encoding:Encoding.UTF8};
+  await Filesystem.writeFile({...safeOpts,data:safeText,recursive:true});
+  const checked = await Filesystem.readFile(safeOpts);
+  if (checked.data !== safeText) throw new Error('تعذر التحقق من نسخة الأمان؛ لم تبدأ الاستعادة');
+  const existing = dataSnapshot();
+  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY));
+  const replaceLocal = (values:Record<string,string>) => withoutRecycleAutoGuard(() => {
+    Object.keys(dataSnapshot()).forEach(key => { if (!Object.prototype.hasOwnProperty.call(values,key)) localStorage.removeItem(key); });
+    Object.entries(values).forEach(([key,value])=>localStorage.setItem(key,value));
+  });
   try {
-    // Replace only non-secret local BAKR PRO data. Authentication/session remains intact.
-    Object.keys(existing).forEach(key=>localStorage.removeItem(key));
-    Object.entries(backup.data).forEach(([key,value])=>localStorage.setItem(key,value));
+    replaceLocal(next);
+    await restoreOfflineDatabaseFromBackup(database);
   } catch(error) {
-    // Automatic rollback if storage quota or disk error happens mid-restore.
-    Object.keys(dataSnapshot()).forEach(key=>localStorage.removeItem(key));
-    Object.entries(existing).forEach(([key,value])=>localStorage.setItem(key,value));
+    try { replaceLocal(existing); }
+    catch(rollbackError) { console.error(rollbackError); throw new Error(`تعذرت الاستعادة والتراجع التلقائي. نسخة الأمان محفوظة: ${safeName}`); }
     throw error;
   }
   return true;
@@ -123,7 +147,8 @@ function flatten(prefix:string,value:unknown,rows:Row[],depth=0) {
 function reportRows(backup:FullBackup){
   const rows:Row[]=[];
   for(const [key,raw] of Object.entries(backup.data)) {
-    try {flatten(key,JSON.parse(raw),rows);} catch {flatten(key,raw,rows);}
+    if (backup.format === fullFormat && key === OFFLINE_DB_KEY) continue;
+    try {flatten(key===DB_SNAPSHOT_KEY?'قاعدة الحسابات الحالية':key,JSON.parse(raw),rows);} catch {flatten(key,raw,rows);}
   }
   return rows;
 }
@@ -152,7 +177,7 @@ function chunkRows(rows: Row[]) {
 }
 /** Multi-page Arabic-friendly rendered PDF; uses the browser's Arabic font via html2canvas. */
 export async function exportFullPdf(onProgress?:(current:number,total:number)=>void) {
-  const backup=makeFullBackup();
+  const backup=await makeFullBackup();
   const rows=reportRows(backup);
   if(!rows.length)throw new Error('لا توجد بيانات للتقرير');
   const pages=chunkRows(rows);

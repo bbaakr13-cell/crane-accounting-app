@@ -270,9 +270,17 @@ function subtitleFromPayload(
     .join(' • ');
 }
 
+let bulkRestoreDepth = 0;
+// Bulk restore is not a user deletion; do not generate trash entries for it.
+export function withoutRecycleAutoGuard<T>(action: () => T): T {
+  bulkRestoreDepth++;
+  try { return action(); } finally { bulkRestoreDepth--; }
+}
+
 function shouldTrackStorageKey(
   key: string
 ) {
+  if (bulkRestoreDepth > 0) return false;
   const k =
     String(key || '').toLowerCase();
 
