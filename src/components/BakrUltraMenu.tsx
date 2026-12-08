@@ -14,6 +14,14 @@ function openDB(): Promise<IDBDatabase> {
     request.onerror=()=>reject(request.error || new Error('تعذر فتح قاعدة الصور'));
   });
 }
+export async function getStoredImage(id:string):Promise<Blob|null> {
+  const db=await openDB();
+  try {return await new Promise<Blob|null>((resolve,reject)=>{
+    const request=db.transaction(STORE,'readonly').objectStore(STORE).get(PREFIX+id);
+    request.onsuccess=()=>resolve(request.result instanceof Blob?request.result:null);
+    request.onerror=()=>reject(request.error||new Error('تعذر قراءة الصورة'));
+  });}finally{db.close();}
+}
 async function getAllImages():Promise<Record<string,Blob>> {
   const db=await openDB();
   try { return await new Promise((resolve,reject)=>{
@@ -23,7 +31,7 @@ async function getAllImages():Promise<Record<string,Blob>> {
     cursor.onerror=()=>reject(cursor.error);
   }); } finally {db.close();}
 }
-async function saveImage(id:string,blob:Blob|null):Promise<void> {
+export async function saveStoredImage(id:string,blob:Blob|null):Promise<void> {
   const db=await openDB();
   try {await new Promise<void>((resolve,reject)=>{
     const tx=db.transaction(STORE,'readwrite');
@@ -31,7 +39,7 @@ async function saveImage(id:string,blob:Blob|null):Promise<void> {
     tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
   });}finally{db.close();}
 }
-async function shrinkImage(file:File):Promise<Blob> {
+export async function shrinkImage(file:File):Promise<Blob> {
   if(!file.type.startsWith('image/'))throw new Error('اختر صورة صحيحة');
   if(file.size>25*1024*1024)throw new Error('حجم الصورة أكبر من 25 ميجابايت');
   const objectUrl=URL.createObjectURL(file);
@@ -81,11 +89,11 @@ export default function BakrUltraMenu({open,onClose,onNavigate,items}:Props){
   const updateImage=async(file?:File)=>{
     if(!file||!selectedForUpload)return;
     setBusy(true);setError('');
-    try{const blob=await shrinkImage(file);await saveImage(selectedForUpload,blob);const old=imageUrls.current[selectedForUpload];if(old)URL.revokeObjectURL(old);const url=URL.createObjectURL(blob);imageUrls.current[selectedForUpload]=url;setImages(prev=>({...prev,[selectedForUpload]:url}));}
+    try{const blob=await shrinkImage(file);await saveStoredImage(selectedForUpload,blob);const old=imageUrls.current[selectedForUpload];if(old)URL.revokeObjectURL(old);const url=URL.createObjectURL(blob);imageUrls.current[selectedForUpload]=url;setImages(prev=>({...prev,[selectedForUpload]:url}));}
     catch(e){setError(e instanceof Error?e.message:'تعذر حفظ الصورة');}
     finally{setBusy(false);if(inputRef.current)inputRef.current.value='';}
   };
-  const resetImage=async(id:string)=>{setBusy(true);setError('');try{await saveImage(id,null);if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);delete imageUrls.current[id];setImages(prev=>{const next={...prev};delete next[id];return next;});}catch{setError('تعذر استعادة الصورة الأصلية');}finally{setBusy(false);}};
+  const resetImage=async(id:string)=>{setBusy(true);setError('');try{await saveStoredImage(id,null);if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);delete imageUrls.current[id];setImages(prev=>{const next={...prev};delete next[id];return next;});}catch{setError('تعذر استعادة الصورة الأصلية');}finally{setBusy(false);}};
   const choose=(id:string)=>{setSelectedForUpload(id);inputRef.current?.click();};
   return <div dir="rtl" role="dialog" aria-modal="true" aria-label="مركز التحكم الذكي BAKR PRO" style={{position:'fixed',inset:0,zIndex:25000,background:'radial-gradient(ellipse at 50% 20%,#244a69 0%,#07192d 50%,#020b16 100%)',color:'#fff',fontFamily:'Tahoma,Arial,sans-serif',overflowY:'auto',padding:'max(18px,env(safe-area-inset-top)) 14px 90px',boxSizing:'border-box'}}>
     <div style={{maxWidth:720,margin:'0 auto'}}>
