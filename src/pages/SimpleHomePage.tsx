@@ -43,15 +43,20 @@ const tools: Tool[] = [
 ];
 const ARTWORK: Record<string,string> = { drivers:'drivers',equipment:'equipment',customers:'customers',invoices:'invoices',expenses:'expenses',trips:'trips',ai:'ai',quote:'quote',reports:'reports',backup:'backup',recycle:'recycle',workInvoice:'invoices',rentalInvoice:'invoices',expensesGeneral:'expenses',dailyCalculator:'trips',qualify:'drivers',equipmentDocs:'equipment',monthly:'monthly',reminders:'monthly' };
 const defaults = ['drivers','equipment','customers','invoices','expenses','trips'];
-type Prefs = { favorites: string[]; hidden: string[] };
+type Prefs = { favorites: string[]; hidden: string[]; order: string[]; large: string[] };
+const toolIds = tools.map(t => t.id);
+const normalizeIds = (value: unknown): string[] => Array.isArray(value) ? Array.from(new Set(value.filter((id): id is string => typeof id === 'string' && toolIds.includes(id)))) : [];
+const orderTools = (items: Tool[], order: string[]) => items.slice().sort((a,b) => { const ai=order.indexOf(a.id); const bi=order.indexOf(b.id); return (ai<0?10000+toolIds.indexOf(a.id):ai)-(bi<0?10000+toolIds.indexOf(b.id):bi); });
 const initialPrefs = (): Prefs => {
   try {
     const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
     return {
-      favorites: Array.isArray(parsed.favorites) ? parsed.favorites.filter((x:unknown):x is string=>typeof x==='string') : defaults,
-      hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((x:unknown):x is string=>typeof x==='string') : []
+      favorites: Array.isArray(parsed.favorites) ? normalizeIds(parsed.favorites) : defaults,
+      hidden: normalizeIds(parsed.hidden),
+      order: [...normalizeIds(parsed.order), ...toolIds.filter(x => !normalizeIds(parsed.order).includes(x))],
+      large: normalizeIds(parsed.large)
     };
-  } catch { return { favorites: defaults, hidden: [] }; }
+  } catch { return { favorites: defaults, hidden: [], order: toolIds, large: [] }; }
 };
 type DriverLite = { id: string | number; name: string; phone?: string; equipment?: string };
 function readDrivers(): DriverLite[] {
@@ -65,6 +70,9 @@ export function SimpleHomePage() {
   const [editMode, setEditMode] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<string | null>(null);
+  const touchDrag = React.useRef<{id:string; at:number}|null>(null);
   const [drivers, setDrivers] = useState<DriverLite[]>(readDrivers);
 
   useEffect(() => {
@@ -81,9 +89,25 @@ export function SimpleHomePage() {
   const needle = search.trim().toLocaleLowerCase();
   const filteredTools = useMemo(() => tools.filter(t => [t.label,t.hint,t.group].some(v => v.toLocaleLowerCase().includes(needle))), [needle]);
   const matchedDrivers = useMemo(() => needle ? drivers.filter(d => [d.name,d.phone,d.equipment].some(v => String(v || '').toLocaleLowerCase().includes(needle))).slice(0,20) : [], [drivers,needle]);
-  const favorites = tools.filter(t => prefs.favorites.includes(t.id) && !prefs.hidden.includes(t.id));
-  const visibleTools = tools.filter(t => !prefs.hidden.includes(t.id));
-  const hiddenTools = tools.filter(t => prefs.hidden.includes(t.id));
+  const favorites = orderTools(tools.filter(t => prefs.favorites.includes(t.id) && !prefs.hidden.includes(t.id)), prefs.order);
+  const visibleTools = orderTools(tools.filter(t => !prefs.hidden.includes(t.id)), prefs.order);
+  const hiddenTools = orderTools(tools.filter(t => prefs.hidden.includes(t.id)), prefs.order);
+  const moveTool = (id:string, delta:number, onlyFavorites=false) => setPrefs(p => {
+    const ordered = orderTools(tools, p.order).map(t => t.id);
+    const allowed = ordered.filter(k => !onlyFavorites || (p.favorites.includes(k) && !p.hidden.includes(k)));
+    const index = allowed.indexOf(id), target = allowed[index+delta];
+    if (index < 0 || !target) return p;
+    const from = ordered.indexOf(id), to = ordered.indexOf(target);
+    [ordered[from],ordered[to]]=[ordered[to],ordered[from]];
+    return {...p,order:ordered};
+  });
+  const putBefore = (source:string,target:string) => setPrefs(p => {
+    if (source===target || !toolIds.includes(source) || !toolIds.includes(target)) return p;
+    const ordered=orderTools(tools,p.order).map(t=>t.id).filter(id=>id!==source);
+    ordered.splice(ordered.indexOf(target),0,source);
+    return {...p,order:ordered};
+  });
+  const setSize = (id:string) => setPrefs(p=>({...p,large:p.large.includes(id)?p.large.filter(x=>x!==id):[...p.large,id]}));
   const setFavorite = (id:string) => setPrefs(p => ({ ...p, favorites:p.favorites.includes(id) ? p.favorites.filter(x => x !== id) : [...p.favorites,id] }));
   const setHidden = (id:string, hide:boolean) => setPrefs(p => ({ ...p, hidden:hide ? [...new Set([...p.hidden,id])] : p.hidden.filter(x=>x!==id) }));
   const jumpToTools = () => { setSearch(''); setShowAll(true); window.setTimeout(()=>document.getElementById('bakr-all-tools')?.scrollIntoView({behavior:'smooth',block:'start'}),60); };
@@ -92,11 +116,12 @@ export function SimpleHomePage() {
   const button:React.CSSProperties={background:'linear-gradient(140deg,#173452,#0b2038)',color:'#edd49d',border:'1px solid rgba(227,177,80,.42)',borderRadius:13,padding:'10px 13px',fontWeight:900,cursor:'pointer',fontFamily:'inherit',minHeight:44};
   const smallAction:React.CSSProperties={...button,fontSize:11,padding:'6px 9px',minHeight:34};
   const card:React.CSSProperties={border:'1px solid rgba(227,183,93,.38)',background:'linear-gradient(151deg,#123b60,#07172a 90%)',boxShadow:'0 9px 18px rgba(0,0,0,.31),inset 0 1px rgba(255,255,255,.12)',borderRadius:21};
-  const toolTile = (tool:Tool) => {
+  const toolTile = (tool:Tool, favoriteList=false) => {
     const Icon = tool.icon;
     const artwork=ARTWORK[tool.id];
-    return <div key={tool.id} style={{...card,minWidth:0,padding:'11px 8px 12px',overflow:'hidden',position:'relative'}}>
-      <button type="button" onClick={()=>navigate(tool.to)} style={{border:0,background:'transparent',width:'100%',cursor:'pointer',fontFamily:'inherit',color:'#fff',display:'flex',flexDirection:'column',alignItems:'center',gap:5,padding:0,minHeight:162}}>
+    return <div key={tool.id} data-bakr-tool={tool.id} draggable={editMode} onDragStart={e=>{if(!editMode)return; e.dataTransfer.setData('text/plain',tool.id);setActiveDrag(tool.id);}} onDragOver={e=>{if(editMode)e.preventDefault();}} onDrop={e=>{if(!editMode)return;e.preventDefault();const from=e.dataTransfer.getData('text/plain')||activeDrag;if(from)putBefore(from,tool.id);setActiveDrag(null);}} onDragEnd={()=>setActiveDrag(null)} style={{...card,minWidth:0,padding:'11px 8px 12px',overflow:'hidden',position:'relative',gridColumn:prefs.large.includes(tool.id)?'span 2':undefined,borderColor:activeDrag===tool.id?'#ffe6a8':'rgba(227,183,93,.38)'}}>
+      {editMode && <div onTouchStart={e=>{touchDrag.current={id:tool.id,at:Date.now()};}} onTouchEnd={e=>{const first=e.changedTouches[0];const target=first?document.elementFromPoint(first.clientX,first.clientY)?.closest('[data-bakr-tool]')?.getAttribute('data-bakr-tool'):null;if(touchDrag.current?.id===tool.id && Date.now()-touchDrag.current.at>350 && target){putBefore(tool.id,target);}touchDrag.current=null;}} style={{touchAction:'none',background:'#192e49',color:'#f8d88e',borderRadius:10,padding:'8px',textAlign:'center',fontSize:12,marginBottom:8,cursor:'grab',userSelect:'none'}}>☰ اضغط مطولاً واسحب لترتيب الخانة</div>}
+      <button type="button" onClick={()=>{if(!editMode)navigate(tool.to)}} style={{border:0,background:'transparent',width:'100%',cursor:'pointer',fontFamily:'inherit',color:'#fff',display:'flex',flexDirection:'column',alignItems:'center',gap:5,padding:0,minHeight:162}}>
         {artwork ? <img src={`/icons/luxury/${artwork}.png`} alt="" loading="lazy" style={{width:'100%',maxWidth:175,height:108,objectFit:'cover',borderRadius:13,boxShadow:'0 7px 16px #0008',border:'1px solid #d1a45869'}}/> :
           <span style={{display:'grid',placeItems:'center',width:'100%',maxWidth:175,height:108,borderRadius:14,background:'linear-gradient(145deg,#224d78,#0a2039)',color:'#ebc47b'}}><Icon size={48}/></span>}
         <strong style={{fontSize:14,lineHeight:1.45,textAlign:'center',padding:'0 3px'}}>{tool.label}</strong>
@@ -105,6 +130,9 @@ export function SimpleHomePage() {
       {editMode && <div style={{display:'flex',justifyContent:'center',flexWrap:'wrap',gap:5,marginTop:9}}>
         <button type="button" style={smallAction} onClick={()=>setFavorite(tool.id)}><Star size={12} style={{verticalAlign:'middle'}}/> {prefs.favorites.includes(tool.id)?'إزالة':'مفضلة'}</button>
         <button type="button" style={smallAction} onClick={()=>setHidden(tool.id,true)}><EyeOff size={12} style={{verticalAlign:'middle'}}/> إخفاء</button>
+        <button type="button" style={smallAction} onClick={()=>setSize(tool.id)}>{prefs.large.includes(tool.id)?'تصغير':'تكبير'}</button>
+        <button type="button" aria-label="تحريك للأمام" style={smallAction} onClick={()=>moveTool(tool.id,-1,favoriteList)}>→</button>
+        <button type="button" aria-label="تحريك للخلف" style={smallAction} onClick={()=>moveTool(tool.id,1,favoriteList)}>←</button>
       </div>}
     </div>;
   };
@@ -116,7 +144,7 @@ export function SimpleHomePage() {
         <div style={{fontSize:11,color:'#b6ccdc',marginTop:3}}>إدارة الكرينات والمعدات</div>
       </div>
       <div style={{display:'flex',gap:7}}>
-        <button type="button" aria-label="التخصيص" onClick={()=>setEditMode(v=>!v)} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
+        <button type="button" aria-label="التخصيص" onClick={()=>{setEditMode(v=>!v);setShowCustomize(v=>!v)}} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
         <button type="button" aria-label="الإعدادات" onClick={()=>navigate('/settings')} style={{...button,padding:10,minHeight:42}}><Settings size={19}/></button>
       </div>
     </header>
@@ -135,22 +163,31 @@ export function SimpleHomePage() {
       {search && <button type="button" aria-label="مسح البحث" onClick={()=>setSearch('')} style={{border:0,background:'transparent',color:'#e0c58a'}}><X size={19}/></button>}
     </div>
 
+    {showCustomize && <section style={{...card,padding:13,marginBottom:15,borderColor:'#f5c669'}}>
+      <div style={{fontSize:15,fontWeight:900,color:'#f5d287'}}>✦ تخصيص وترتيب الواجهة</div>
+      <p style={{fontSize:12,lineHeight:1.9,color:'#c7d8e9'}}>اسحب الخانة من المقبض، أو استخدم الأسهم لتغيير مكانها. اختر تكبير أو تصغير، وأضف للمفضلة أو أخفِ أي أداة. التغييرات محفوظة تلقائياً على هذا الجهاز.</p>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        <button type="button" style={smallAction} onClick={()=>{setShowAll(true);document.getElementById('bakr-all-tools')?.scrollIntoView({behavior:'smooth'});}}>ترتيب كل التطبيقات</button>
+        <button type="button" style={smallAction} onClick={()=>{setShowAll(true);setShowHidden(true)}}>إدارة المخفية</button>
+        <button type="button" style={smallAction} onClick={()=>{if(window.confirm('إعادة إعدادات ترتيب الواجهة إلى الافتراضي؟ لن تتأثر حساباتك.'))setPrefs({favorites:defaults,hidden:[],order:toolIds,large:[]})}}>استعادة الافتراضي</button>
+      </div>
+    </section>}
     {needle ? <section>
       {matchedDrivers.length>0 && <><h2 style={{fontSize:16,color:'#efce8b'}}>السائقون ({matchedDrivers.length})</h2><div style={{display:'grid',gap:8}}>{matchedDrivers.map(d=><button type="button" key={String(d.id)} style={{...card,color:'#fff',padding:13,fontFamily:'inherit',textAlign:'right',display:'flex',justifyContent:'space-between',alignItems:'center'}} onClick={()=>navigate('/drivers')}><span><b>{d.name}</b><small style={{display:'block',color:'#b8c8d8',marginTop:5}}>{d.equipment||'بدون معدة'} · {d.phone||'بدون رقم'}</small></span><ChevronLeft size={19}/></button>)}</div><p style={{color:'#b6c6d6',fontSize:11}}>الضغط يفتح حسابات السائقين؛ الانتقال إلى السائق المحدد غير متوفر بعد.</p></>}
       <h2 style={{fontSize:16,color:'#efce8b',marginTop:16}}>الأدوات المطابقة</h2>
       <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:11}}>{filteredTools.map(toolTile)}</div>
       {!filteredTools.length&&!matchedDrivers.length&&<div style={{...card,padding:16,color:'#b9cfe0'}}>لا توجد نتائج مطابقة.</div>}
     </section> : <>
-      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:12}}><h2 style={{fontSize:18,margin:0,color:'#fff'}}>⭐ أدواتك الأساسية</h2><span style={{fontSize:11,color:'#e2bc75'}}>{favorites.length} أدوات</span></div>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:11}}>{favorites.map(toolTile)}</div>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:12}}><h2 style={{fontSize:18,margin:0,color:'#fff'}}>⭐ أدواتك الأساسية</h2><span style={{fontSize:11,color:'#e2bc75'}}>{favorites.length} أدوات {editMode?'· وضع الترتيب':''}</span></div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:11}}>{favorites.map(t=>toolTile(t,true))}</div>
       {!favorites.length&&<p style={{...card,padding:15}}>لا توجد مفضلة. افتح «كل الأدوات» وخصّص الصفحة من الأعلى.</p>}
       <div id="bakr-all-tools" style={{...card,marginTop:20,padding:14,scrollMarginTop:20}}>
         <button type="button" onClick={()=>setShowAll(v=>!v)} style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:'transparent',border:0,color:'#f8d993',width:'100%',fontFamily:'inherit',fontSize:16,fontWeight:900,cursor:'pointer'}}><span><LayoutGrid size={19} style={{verticalAlign:'middle',marginLeft:8}}/>كل الأدوات الأخرى</span><ChevronDown size={20} style={{transform:showAll?'rotate(180deg)':'none'}}/></button>
         {showAll && <div style={{marginTop:17}}>
-          {['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><section key={group} style={{marginBottom:22}}><h3 style={{fontSize:13,color:'#e9c777'}}>{group}</h3><div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>{visibleTools.filter(t=>t.group===group).map(toolTile)}</div></section>)}
+          {['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><section key={group} style={{marginBottom:22}}><h3 style={{fontSize:13,color:'#e9c777'}}>{group}</h3><div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>{visibleTools.filter(t=>t.group===group && !prefs.favorites.includes(t.id)).map(t=>toolTile(t,false))}</div></section>)}
           <button type="button" onClick={()=>setShowHidden(v=>!v)} style={{...button,width:'100%'}}><Eye size={15} style={{verticalAlign:'middle',marginLeft:6}}/> الأدوات المخفية ({hiddenTools.length})</button>
           {showHidden&&<div style={{marginTop:10,display:'grid',gap:8}}>{hiddenTools.map(t=><div key={t.id} style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',border:'1px solid #375273',borderRadius:12,padding:8}}><span style={{fontSize:12}}>{t.label}</span><button type="button" onClick={()=>setHidden(t.id,false)} style={smallAction}>إظهار</button></div>)}</div>}
-          <button type="button" onClick={()=>{if(window.confirm('استعادة الأدوات الافتراضية؟ لن تتغير البيانات المالية.')) setPrefs({favorites:defaults,hidden:[]});}} style={{...button,width:'100%',marginTop:10}}><RotateCcw size={15} style={{verticalAlign:'middle',marginLeft:6}}/> استعادة الترتيب</button>
+          <button type="button" onClick={()=>{if(window.confirm('استعادة الأدوات الافتراضية؟ لن تتغير البيانات المالية.')) setPrefs({favorites:defaults,hidden:[],order:toolIds,large:[]});}} style={{...button,width:'100%',marginTop:10}}><RotateCcw size={15} style={{verticalAlign:'middle',marginLeft:6}}/> استعادة الترتيب</button>
         </div>}
       </div>
       <p style={{fontSize:11,color:'#91a8bb',lineHeight:1.9,textAlign:'center'}}>إخفاء الأداة لا يحذفها ولا يمس حساباتك، ويمكن استعادتها في أي وقت.</p>
