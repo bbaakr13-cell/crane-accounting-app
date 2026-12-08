@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import BakrUltraMenu, { getStoredImage, saveStoredImage, shrinkImage } from '../components/BakrUltraMenu';
 import { Search, SlidersHorizontal, X, Star, LayoutGrid, Home, Users, Truck, Receipt, Wallet, CalendarDays, HardHat, Bot, Plus, FileText, Settings, Archive, EyeOff, Eye, ChevronDown, RotateCcw, ChevronLeft, Menu, ImagePlus, MoveVertical, Type, Save } from 'lucide-react';
 
 // A presentation-only home screen: existing pages, calculations and data keys stay intact.
@@ -106,75 +107,17 @@ type Prefs = { favorites: string[]; hidden: string[]; order: string[]; large: st
 const toolIds = tools.map(t => t.id);
 const normalizeIds = (value: unknown): string[] => Array.isArray(value) ? Array.from(new Set(value.filter((id): id is string => typeof id === 'string' && toolIds.includes(id)))) : [];
 const orderTools = (items: Tool[], order: string[]) => items.slice().sort((a,b) => { const ai=order.indexOf(a.id); const bi=order.indexOf(b.id); return (ai<0?10000+toolIds.indexOf(a.id):ai)-(bi<0?10000+toolIds.indexOf(b.id):bi); });
-// Save UI layout independently of financial records. IndexedDB backs up
-// the tiny layout settings when WebView localStorage is full (e.g. banner images).
-type SavedPrefs = Prefs & { _savedAt?: number };
-const UI_DB = 'bakr_pro_ui_layout_v1';
-const UI_STORE = 'preferences';
-const UI_RECORD = 'home';
-function normalizePrefs(raw: any): Prefs {
-  const value = raw && typeof raw === 'object' ? raw : {};
-  const order = normalizeIds(value.order);
-  return {
-    favorites: Array.isArray(value.favorites) ? normalizeIds(value.favorites) : [...defaults],
-    hidden: normalizeIds(value.hidden),
-    order: [...order, ...toolIds.filter(x => !order.includes(x))],
-    large: normalizeIds(value.large),
-  };
-}
-function storedPrefsFromLocal(): SavedPrefs | null {
+const initialPrefs = (): Prefs => {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return {...normalizePrefs(parsed), _savedAt: Number(parsed?._savedAt)||0};
-  } catch { return null; }
-}
-const initialPrefs = (): Prefs => normalizePrefs(storedPrefsFromLocal());
-function openUiDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
-    const request = indexedDB.open(UI_DB, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(UI_STORE)) db.createObjectStore(UI_STORE);
+    const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    return {
+      favorites: Array.isArray(parsed.favorites) ? normalizeIds(parsed.favorites) : defaults,
+      hidden: normalizeIds(parsed.hidden),
+      order: [...normalizeIds(parsed.order), ...toolIds.filter(x => !normalizeIds(parsed.order).includes(x))],
+      large: normalizeIds(parsed.large)
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Cannot open settings database'));
-  });
-}
-async function readUiDb(): Promise<SavedPrefs | null> {
-  const db = await openUiDb();
-  try {
-    return await new Promise((resolve, reject) => {
-      const req = db.transaction(UI_STORE, 'readonly').objectStore(UI_STORE).get(UI_RECORD);
-      req.onsuccess = () => resolve(req.result ? {...normalizePrefs(req.result), _savedAt: Number(req.result?._savedAt)||0} : null);
-      req.onerror = () => reject(req.error);
-    });
-  } finally { db.close(); }
-}
-async function writeUiDb(saved: SavedPrefs): Promise<void> {
-  const db = await openUiDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(UI_STORE, 'readwrite');
-      tx.objectStore(UI_STORE).put(saved, UI_RECORD);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('Could not save layout'));
-      tx.onabort = () => reject(tx.error || new Error('Layout save aborted'));
-    });
-  } finally { db.close(); }
-}
-async function persistLayout(prefs: Prefs): Promise<boolean> {
-  const value: SavedPrefs = {...prefs, _savedAt: Date.now()};
-  let localOk = false;
-  let dbOk = false;
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(value)); localOk = true; }
-  catch (error) { console.warn('Layout local storage full or blocked:', error); }
-  try { await writeUiDb(value); dbOk = true; }
-  catch (error) { console.warn('Layout IndexedDB unavailable:', error); }
-  return localOk || dbOk;
-}
+  } catch { return { favorites: defaults, hidden: [], order: toolIds, large: [] }; }
+};
 type DriverLite = { id: string | number; name: string; phone?: string; equipment?: string };
 function readDrivers(): DriverLite[] {
   try { const rows = JSON.parse(localStorage.getItem(DRIVER_KEY) || '[]'); return Array.isArray(rows) ? rows.filter((x:unknown):x is DriverLite => Boolean(x && typeof x==='object' && 'name' in x)) : []; }
@@ -183,8 +126,6 @@ function readDrivers(): DriverLite[] {
 export function SimpleHomePage() {
   const navigate = useNavigate();
   const [prefs, setPrefs] = useState<Prefs>(initialPrefs);
-  const [prefsReady, setPrefsReady] = useState(false);
-  const [layoutSaveError, setLayoutSaveError] = useState(false);
   const [search, setSearch] = useState('');
   const [editMode, setEditMode] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -198,7 +139,11 @@ export function SimpleHomePage() {
   const [heroImage,setHeroImage]=useState<string>(loadHeroImage);
   const [heroEditor,setHeroEditor]=useState(false);
   const [imageError,setImageError]=useState('');
-  const [drawerSearch,setDrawerSearch]=useState('');
+  const [tileImages,setTileImages]=useState<Record<string,string>>({});
+  const imageUrls=React.useRef<Record<string,string>>({});
+  const tileUpload=React.useRef<HTMLInputElement>(null);
+  const [uploadTileId,setUploadTileId]=useState('');
+  const [imageScale,setImageScale]=useState<Record<string,number>>(()=>{try{return JSON.parse(localStorage.getItem('bakr_pro_tile_scale_v1')||'{}')}catch{return {}}});
   const touchStart=React.useRef<number|null>(null);
 
   useEffect(()=>{
@@ -212,64 +157,62 @@ export function SimpleHomePage() {
     [next[i],next[j]]=[next[j],next[i]];
     return {...prev,order:next};
   });
-  async function changeHeroImage(file?:File) {
+  useEffect(()=>{
+    let alive=true;
+    async function load(){
+      const ids=['hero',...toolIds];
+      const next:Record<string,string>={};
+      for(const id of ids){
+        try {const blob=await getStoredImage(id);if(blob&&alive){const url=URL.createObjectURL(blob);imageUrls.current[id]=url;next[id]=url;}}catch(e){console.warn('Media read',id,e);}
+      }
+      if(alive){setTileImages(next);if(next.hero)setHeroImage(next.hero);}
+      if(!next.hero){
+        const legacy=loadHeroImage();
+        if(legacy.startsWith('data:image/')){
+          try {const blob=await(await fetch(legacy)).blob();await saveStoredImage('hero',blob);if(alive){const url=URL.createObjectURL(blob);imageUrls.current.hero=url;setHeroImage(url);localStorage.removeItem(HERO_IMAGE_KEY);}}catch(e){console.warn('Legacy hero migration failed',e);}
+        }
+      }
+    }
+    void load();
+    return()=>{alive=false;Object.values(imageUrls.current).forEach(url=>URL.revokeObjectURL(url));imageUrls.current={};};
+  },[]);
+  async function storePhoto(id:string,file?:File){
     if(!file)return;
-    if(!file.type.startsWith('image/')){setImageError('اختر صورة من المعرض');return;}
-    if(file.size>18*1024*1024){setImageError('اختر صورة أصغر من 18 ميجابايت');return;}
     setImageError('');
-    try {
-      const url=URL.createObjectURL(file);
-      const img=new Image();
-      await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error('Invalid image'));img.src=url;});
-      const max=1100,scale=Math.min(1,max/img.width,max/img.height);
-      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
-      const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas unavailable');
-      ctx.drawImage(img,0,0,canvas.width,canvas.height);
-      const result=canvas.toDataURL('image/jpeg',.72);
-      URL.revokeObjectURL(url);
-      localStorage.setItem(HERO_IMAGE_KEY,result);
-      setHeroImage(result);
-    }catch(e){console.error('Hero image upload:',e);setImageError('تعذر حفظ الصورة. جرّب صورة أصغر أو تأكد من مساحة تخزين التطبيق.');}
+    try{
+      const blob=await shrinkImage(file);
+      await saveStoredImage(id,blob);
+      if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);
+      const url=URL.createObjectURL(blob);imageUrls.current[id]=url;
+      setTileImages(prev=>({...prev,[id]:url}));
+      if(id==='hero')setHeroImage(url);
+    }catch(e){setImageError(e instanceof Error?e.message:'تعذر حفظ الصورة');}
   }
+  async function resetPhoto(id:string){
+    try{
+      await saveStoredImage(id,null);
+      if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);
+      delete imageUrls.current[id];
+      setTileImages(prev=>{const next={...prev};delete next[id];return next;});
+      if(id==='hero'){setHeroImage('');try{localStorage.removeItem(HERO_IMAGE_KEY)}catch{}}
+    }catch(e){setImageError('تعذر استعادة الصورة: '+String(e));}
+  }
+  async function changeHeroImage(file?:File){await storePhoto('hero',file)}
   function restoreHero(){
     if(!window.confirm('استعادة الصورة والكتابة وترتيب البنر الافتراضي؟ لا تتأثر بيانات التطبيق.'))return;
-    try {localStorage.removeItem(HERO_IMAGE_KEY);}catch{}
-    setHeroImage('');setHeroPrefs({...defaultHero});setImageError('');
+    void resetPhoto('hero');setHeroPrefs({...defaultHero});setImageError('');
   }
+  const adjustScale=(id:string,delta:number)=>setImageScale(prev=>{
+    const next={...prev,[id]:Math.max(1,Math.min(2.5,(prev[id]||1)+delta))};
+    try{localStorage.setItem('bakr_pro_tile_scale_v1',JSON.stringify(next))}catch{}
+    return next;
+  });
 
 
-  // Prefer the latest saved settings, whether from localStorage or IndexedDB.
-  // Do not overwrite the backup while the page is still loading preferences.
   useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const backup = await readUiDb();
-        const local = storedPrefsFromLocal();
-        if (mounted && backup && (backup._savedAt || 0) > (local?._savedAt || 0)) {
-          setPrefs(normalizePrefs(backup));
-        }
-      } catch (error) { console.warn('No saved layout in IndexedDB:', error); }
-      finally { if (mounted) setPrefsReady(true); }
-    })();
-    return () => { mounted = false; };
-  }, []);
-  useEffect(() => {
-    if (!prefsReady) return;
-    void persistLayout(prefs).then(ok => { if (!ok) setLayoutSaveError(true); });
-  }, [prefs, prefsReady]);
-  async function finishCustomization() {
-    if (!prefsReady) { alert('إعدادات الواجهة لم تكتمل قراءتها. حاول مرة أخرى.'); return; }
-    const ok = await persistLayout(prefs);
-    if (!ok) {
-      setLayoutSaveError(true);
-      alert('لم يتم حفظ ترتيب الخانات. قد يكون تخزين التطبيق ممتلئاً. لا تغادر الصفحة قبل أخذ نسخة احتياطية.');
-      return;
-    }
-    setLayoutSaveError(false);
-    setEditMode(false);
-    setShowCustomize(false);
-  }
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs)); }
+    catch (error) { console.warn('تعذر حفظ خيارات الرئيسية', error); }
+  }, [prefs]);
   useEffect(() => {
     const refresh = () => setDrivers(readDrivers());
     window.addEventListener('focus', refresh);
@@ -311,15 +254,20 @@ export function SimpleHomePage() {
   const toolTile = (tool:Tool, favoriteList=false) => {
     const Icon = tool.icon;
     const artwork=ARTWORK[tool.id];
+    const tilePhoto=tileImages[tool.id] || (artwork?`/icons/bakr-v3/${artwork}.webp`:'');
     return <div key={tool.id} data-bakr-tool={tool.id} draggable={editMode} onDragStart={e=>{if(!editMode)return; e.dataTransfer.setData('text/plain',tool.id);setActiveDrag(tool.id);}} onDragOver={e=>{if(editMode)e.preventDefault();}} onDrop={e=>{if(!editMode)return;e.preventDefault();const from=e.dataTransfer.getData('text/plain')||activeDrag;if(from)putBefore(from,tool.id);setActiveDrag(null);}} onDragEnd={()=>setActiveDrag(null)} style={{...card,minWidth:0,padding:'11px 8px 12px',overflow:'hidden',position:'relative',gridColumn:prefs.large.includes(tool.id)?'span 2':undefined,borderColor:activeDrag===tool.id?'#ffe6a8':'rgba(227,183,93,.38)'}}>
       {editMode && <div onTouchStart={e=>{touchDrag.current={id:tool.id,at:Date.now()};}} onTouchEnd={e=>{const first=e.changedTouches[0];const target=first?document.elementFromPoint(first.clientX,first.clientY)?.closest('[data-bakr-tool]')?.getAttribute('data-bakr-tool'):null;if(touchDrag.current?.id===tool.id && Date.now()-touchDrag.current.at>350 && target){putBefore(tool.id,target);}touchDrag.current=null;}} style={{touchAction:'none',background:'#192e49',color:'#f8d88e',borderRadius:10,padding:'8px',textAlign:'center',fontSize:12,marginBottom:8,cursor:'grab',userSelect:'none'}}>☰ اضغط مطولاً واسحب لترتيب الخانة</div>}
       <button type="button" onClick={()=>{if(!editMode)navigate(tool.to)}} style={{border:0,background:'transparent',width:'100%',cursor:'pointer',fontFamily:'inherit',color:'#fff',display:'flex',flexDirection:'column',alignItems:'center',gap:5,padding:0,minHeight:176}}>
-        {artwork ? <img src={`/icons/bakr-v3/${artwork}.webp`} alt="" loading="lazy" style={{width:'100%',maxWidth:175,height:120,objectFit:'cover',borderRadius:13,boxShadow:'0 7px 16px #0008',border:'1px solid #d1a45869'}}/> :
+        {tilePhoto ? <img src={tilePhoto} alt="" loading="lazy" style={{width:'100%',maxWidth:175,height:120,objectFit:'cover',objectPosition:'center',transform:`scale(${imageScale[tool.id]||1})`,borderRadius:13,boxShadow:'0 7px 16px #0008',border:'1px solid #d1a45869'}}/> :
           <span style={{display:'grid',placeItems:'center',width:'100%',maxWidth:175,height:108,borderRadius:14,background:'linear-gradient(145deg,#224d78,#0a2039)',color:'#ebc47b'}}><Icon size={48}/></span>}
         <strong style={{fontSize:14,lineHeight:1.45,textAlign:'center',padding:'0 3px'}}>{tool.label}</strong>
         <span style={{fontSize:10,lineHeight:1.45,color:'#b6c8d9',textAlign:'center'}}>{tool.hint}</span>
       </button>
       {editMode && <div style={{display:'flex',justifyContent:'center',flexWrap:'wrap',gap:5,marginTop:9}}>
+        <button type="button" style={smallAction} onClick={()=>{setUploadTileId(tool.id);tileUpload.current?.click();}}><ImagePlus size={12}/> صورة</button>
+        <button type="button" style={smallAction} onClick={()=>void resetPhoto(tool.id)}><RotateCcw size={12}/> الأصلية</button>
+        <button type="button" style={smallAction} onClick={()=>adjustScale(tool.id,.1)}>تكبير الصورة +</button>
+        <button type="button" style={smallAction} onClick={()=>adjustScale(tool.id,-.1)}>تصغير الصورة −</button>
         <button type="button" style={smallAction} onClick={()=>setFavorite(tool.id)}><Star size={12} style={{verticalAlign:'middle'}}/> {prefs.favorites.includes(tool.id)?'إزالة':'مفضلة'}</button>
         <button type="button" style={smallAction} onClick={()=>setHidden(tool.id,true)}><EyeOff size={12} style={{verticalAlign:'middle'}}/> إخفاء</button>
         <button type="button" style={smallAction} onClick={()=>setSize(tool.id)}>{prefs.large.includes(tool.id)?'تصغير':'تكبير'}</button>
@@ -330,6 +278,7 @@ export function SimpleHomePage() {
   };
 
   return <main style={page} onTouchStart={e=>{if(e.touches[0]?.clientX>window.innerWidth-35)touchStart.current=e.touches[0].clientX;}} onTouchEnd={e=>{if(touchStart.current!==null){const end=e.changedTouches[0]?.clientX;if(end!==undefined && touchStart.current-end>65)setDrawerOpen(true);touchStart.current=null;}}}><div style={{maxWidth:900,margin:'0 auto'}}>
+    <input ref={tileUpload} type="file" accept="image/*" style={{display:'none'}} onChange={e=>{void storePhoto(uploadTileId,e.target.files?.[0]);e.currentTarget.value='';}}/>
     <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:12}}>
       <div>
         <div style={{color:'#ffda82',fontWeight:950,letterSpacing:'2px',fontSize:22}}>BAKR <span style={{color:'#fff'}}>PRO</span></div>
@@ -337,7 +286,7 @@ export function SimpleHomePage() {
       </div>
       <div style={{display:'flex',gap:7}}>
         <button type="button" aria-label="فتح القائمة الجانبية اليمنى" onClick={()=>setDrawerOpen(true)} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><Menu size={22}/><span style={{fontSize:11}}>القائمة</span></button>
-        <button type="button" aria-label="التخصيص" onClick={()=>{if(editMode){void finishCustomization();}else{setEditMode(true);setShowCustomize(true);}}} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
+        <button type="button" aria-label="التخصيص" onClick={()=>{setEditMode(v=>!v);setShowCustomize(v=>!v)}} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
         <button type="button" aria-label="الإعدادات" onClick={()=>navigate('/settings')} style={{...button,padding:10,minHeight:42}}><Settings size={19}/></button>
       </div>
     </header>
@@ -378,7 +327,6 @@ export function SimpleHomePage() {
       {imageError&&<p role="alert" style={{color:'#ffb0ae',fontSize:12}}>{imageError}</p>}
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" style={smallAction} onClick={restoreHero}><RotateCcw size={14}/> استعادة الصورة الأصلية</button><button type="button" style={{...smallAction,background:'#b68c42',color:'#071b2d'}} onClick={()=>setHeroEditor(false)}><Save size={14}/> تم</button></div>
     </section>}
-    {layoutSaveError && <div role="alert" style={{background:'#4a1725',border:'1px solid #ff8292',borderRadius:12,padding:12,marginBottom:12,fontSize:12,color:'#fff'}}>⚠ تعذر حفظ الترتيب. لا تعتمد على التغييرات قبل إعادة المحاولة. يمكنك التحقق من مساحة تخزين التطبيق دون حذف بياناته.</div>}
     {showCustomize && <section style={{...card,padding:13,marginBottom:15,borderColor:'#f5c669'}}>
       <div style={{fontSize:15,fontWeight:900,color:'#f5d287'}}>✦ تخصيص وترتيب الواجهة</div>
       <p style={{fontSize:12,lineHeight:1.9,color:'#c7d8e9'}}>اسحب الخانة من المقبض، أو استخدم الأسهم لتغيير مكانها. اختر تكبير أو تصغير، وأضف للمفضلة أو أخفِ أي أداة. التغييرات محفوظة تلقائياً على هذا الجهاز.</p>
@@ -414,15 +362,7 @@ export function SimpleHomePage() {
       </div>
       <p style={{fontSize:11,color:'#91a8bb',lineHeight:1.9,textAlign:'center'}}>إخفاء الأداة لا يحذفها ولا يمس حساباتك، ويمكن استعادتها في أي وقت.</p>
     </>}
-    {drawerOpen && <div dir="rtl" role="presentation" style={{position:'fixed',inset:0,zIndex:20000,display:'flex',justifyContent:'flex-start'}}>
-      <button type="button" aria-label="إغلاق القائمة الجانبية" onClick={()=>setDrawerOpen(false)} style={{position:'absolute',inset:0,background:'rgba(0,0,0,.69)',border:0}}/>
-      <aside role="dialog" aria-modal="true" aria-label="قائمة BAKR PRO الجانبية" style={{position:'relative',height:'100%',width:'min(86vw,360px)',background:'linear-gradient(170deg,#102d4a,#061223)',borderLeft:'2px solid #bc9853',boxShadow:'-8px 0 35px #0009',overflowY:'auto',padding:'18px 13px 42px',boxSizing:'border-box'}}>
-        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:15}}><div><strong style={{fontSize:21,color:'#f7d78d'}}>BAKR PRO</strong><div style={{color:'#bbcddd',fontSize:11,marginTop:4}}>جميع الأقسام في مكان واحد</div></div><button type="button" onClick={()=>setDrawerOpen(false)} style={smallAction}><X size={20}/></button></div>
-        <div style={{display:'flex',alignItems:'center',gap:8,border:'1px solid #57708a',borderRadius:12,padding:'6px 10px',marginBottom:14}}><Search size={18}/><input value={drawerSearch} onChange={e=>setDrawerSearch(e.target.value)} placeholder="ابحث داخل القائمة" aria-label="بحث القائمة الجانبية" style={{background:'transparent',border:0,outline:0,color:'#fff',width:'100%',fontSize:14,padding:'9px 0'}}/></div>
-        <button type="button" style={{...button,width:'100%',textAlign:'right',marginBottom:10}} onClick={()=>{setDrawerOpen(false);setHeroEditor(true);setShowCustomize(true);window.scrollTo({top:0,behavior:'smooth'});}}><SlidersHorizontal size={18} style={{verticalAlign:'middle',marginLeft:8}}/> تخصيص الواجهة والصورة</button>
-        {['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><div key={group} style={{marginBottom:13}}><div style={{fontSize:12,color:'#f1d08b',fontWeight:900,margin:'13px 3px 8px'}}>{group}</div>{tools.filter(t=>t.group===group && (t.label+' '+t.hint).includes(drawerSearch.trim())).map(t=>{const Icon=t.icon;return <button key={t.id} type="button" onClick={()=>{setDrawerOpen(false);navigate(t.to)}} style={{display:'flex',gap:10,alignItems:'center',width:'100%',textAlign:'right',border:0,background:'transparent',padding:'11px 8px',borderBottom:'1px solid #243d57',color:'#e8f0f7',fontFamily:'inherit',fontSize:13,cursor:'pointer'}}><Icon size={19} color="#dfba73"/><span>{t.label}</span></button>})}</div>)}
-      </aside>
-    </div>}
+    <BakrUltraMenu open={drawerOpen} onClose={()=>setDrawerOpen(false)} onNavigate={path=>navigate(path)} items={tools.map(t=>({...t,defaultImage:ARTWORK[t.id]?`/icons/bakr-v3/${ARTWORK[t.id]}.webp`:undefined}))}/>
     <nav aria-label="التنقل الرئيسي" style={{position:'fixed',left:10,right:10,bottom:'calc(env(safe-area-inset-bottom,0px) + 8px)',maxWidth:670,margin:'0 auto',zIndex:1000,display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:4,border:'1px solid #c99c52',borderRadius:22,background:'linear-gradient(155deg,rgba(13,43,69,.98),rgba(3,16,30,.99))',boxShadow:'0 7px 25px #000b',padding:8}}>
       {([{label:'الرئيسية',icon:Home,to:'/'},{label:'السائقون',icon:HardHat,to:'/drivers'},{label:'إضافة',icon:Plus,to:'/add'},{label:'العملاء',icon:Users,to:'/customers'},{label:'المزيد',icon:LayoutGrid,to:'more'}] as const).map(item=>{const Icon=item.icon;return <button key={item.label} type="button" onClick={()=>item.to==='more'?jumpToTools():navigate(item.to)} style={{border:'none',borderRadius:12,padding:'8px 0',color:item.to==='/'?'#ffe4a5':'#c6d5e3',background:item.to==='/'?'linear-gradient(155deg,#7b521d,#3d2b16)':'transparent',display:'grid',placeItems:'center',gap:5,fontFamily:'inherit',fontSize:10,fontWeight:900,cursor:'pointer'}}><Icon size={22}/>{item.label}</button>})}
     </nav>
