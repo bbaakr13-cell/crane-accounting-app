@@ -1,10 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, SlidersHorizontal, X, Star, LayoutGrid, ArrowLeft, Home, Users, Truck, Receipt, Wallet, CalendarDays, HardHat, Bot, Plus, FileText, Settings, Archive, EyeOff, Eye, ChevronDown, RotateCcw, Sparkles, ChevronLeft } from 'lucide-react';
+import { Search, SlidersHorizontal, X, Star, LayoutGrid, Home, Users, Truck, Receipt, Wallet, CalendarDays, HardHat, Bot, Plus, FileText, Settings, Archive, EyeOff, Eye, ChevronDown, RotateCcw, ChevronLeft, Menu, ImagePlus, MoveVertical, Type, Save } from 'lucide-react';
 
 // A presentation-only home screen: existing pages, calculations and data keys stay intact.
 const SETTINGS_KEY = 'bakr_pro_simple_home_prefs_v1';
 const DRIVER_KEY = 'crane_drivers_v1';
+// UI-only preferences. Does not change financial records or driver storage.
+const HERO_KEY = 'bakr_pro_home_hero_v2';
+const HERO_IMAGE_KEY = 'bakr_pro_home_custom_image_v2';
+type WidgetId = 'hero' | 'ai' | 'search';
+type HeroPrefs = {
+  title: string; subtitle: string; label: string; order: WidgetId[];
+  textAlign: 'right' | 'center' | 'left'; imagePosition: number; heroHeight: number;
+  showHero: boolean; showAI: boolean; showSearch: boolean;
+};
+const defaultHero: HeroPrefs = {
+  title: 'شغلك كله في مكان واحد', subtitle: 'وصول أسرع • تنظيم أفضل', label: '✦ مركز إدارة أعمالك',
+  order: ['hero','ai','search'], textAlign:'right', imagePosition:50, heroHeight:174,
+  showHero:true,showAI:true,showSearch:true
+};
+function loadHero(): HeroPrefs {
+  try {
+    const obj=JSON.parse(localStorage.getItem(HERO_KEY)||'{}');
+    const requested=Array.isArray(obj.order)?obj.order:[];
+    const valid: WidgetId[]=['hero','ai','search'];
+    return {...defaultHero,...obj,order:[...new Set(requested.filter((x:unknown)=>valid.includes(x as WidgetId))),...valid] as WidgetId[]};
+  } catch {return {...defaultHero};}
+}
+function loadHeroImage(): string {
+  try {return localStorage.getItem(HERO_IMAGE_KEY)||'';} catch {return '';}
+}
+
 
 type Tool = { id: string; label: string; hint: string; to: string; icon: React.ComponentType<{size?:number; strokeWidth?:number}>; group: string };
 const tools: Tool[] = [
@@ -107,6 +133,50 @@ export function SimpleHomePage() {
   const [activeDrag, setActiveDrag] = useState<string | null>(null);
   const touchDrag = React.useRef<{id:string; at:number}|null>(null);
   const [drivers, setDrivers] = useState<DriverLite[]>(readDrivers);
+  const [drawerOpen,setDrawerOpen]=useState(false);
+  const [heroPrefs,setHeroPrefs]=useState<HeroPrefs>(loadHero);
+  const [heroImage,setHeroImage]=useState<string>(loadHeroImage);
+  const [heroEditor,setHeroEditor]=useState(false);
+  const [imageError,setImageError]=useState('');
+  const [drawerSearch,setDrawerSearch]=useState('');
+  const touchStart=React.useRef<number|null>(null);
+
+  useEffect(()=>{
+    try {localStorage.setItem(HERO_KEY,JSON.stringify(heroPrefs));}
+    catch(e){console.warn('تعذر حفظ إعدادات البنر',e);}
+  },[heroPrefs]);
+  const updateHero=(patch:Partial<HeroPrefs>)=>setHeroPrefs(prev=>({...prev,...patch}));
+  const moveWidget=(which:WidgetId,delta:number)=>setHeroPrefs(prev=>{
+    const next=[...prev.order];const i=next.indexOf(which),j=i+delta;
+    if(i<0||j<0||j>=next.length)return prev;
+    [next[i],next[j]]=[next[j],next[i]];
+    return {...prev,order:next};
+  });
+  async function changeHeroImage(file?:File) {
+    if(!file)return;
+    if(!file.type.startsWith('image/')){setImageError('اختر صورة من المعرض');return;}
+    if(file.size>18*1024*1024){setImageError('اختر صورة أصغر من 18 ميجابايت');return;}
+    setImageError('');
+    try {
+      const url=URL.createObjectURL(file);
+      const img=new Image();
+      await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error('Invalid image'));img.src=url;});
+      const max=1100,scale=Math.min(1,max/img.width,max/img.height);
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));
+      const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas unavailable');
+      ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      const result=canvas.toDataURL('image/jpeg',.72);
+      URL.revokeObjectURL(url);
+      localStorage.setItem(HERO_IMAGE_KEY,result);
+      setHeroImage(result);
+    }catch(e){console.error('Hero image upload:',e);setImageError('تعذر حفظ الصورة. جرّب صورة أصغر أو تأكد من مساحة تخزين التطبيق.');}
+  }
+  function restoreHero(){
+    if(!window.confirm('استعادة الصورة والكتابة وترتيب البنر الافتراضي؟ لا تتأثر بيانات التطبيق.'))return;
+    try {localStorage.removeItem(HERO_IMAGE_KEY);}catch{}
+    setHeroImage('');setHeroPrefs({...defaultHero});setImageError('');
+  }
+
 
   useEffect(() => {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs)); }
@@ -148,6 +218,7 @@ export function SimpleHomePage() {
   const page:React.CSSProperties = {minHeight:'100vh',color:'#fff',background:'radial-gradient(ellipse at 30% -10%,#1c466c 0%,#081b31 32%,#030d1b 90%)',fontFamily:'Tahoma,Arial,sans-serif',padding:'14px 12px calc(env(safe-area-inset-bottom,0px) + 118px)',boxSizing:'border-box',direction:'rtl'};
   const button:React.CSSProperties={background:'linear-gradient(140deg,#173452,#0b2038)',color:'#edd49d',border:'1px solid rgba(227,177,80,.42)',borderRadius:13,padding:'10px 13px',fontWeight:900,cursor:'pointer',fontFamily:'inherit',minHeight:44};
   const smallAction:React.CSSProperties={...button,fontSize:11,padding:'6px 9px',minHeight:34};
+  const inputStyle:React.CSSProperties={background:'#08192c',border:'1px solid #41617c',borderRadius:10,padding:'11px 10px',color:'#fff',fontSize:14,width:'100%',boxSizing:'border-box',fontFamily:'inherit'};
   const card:React.CSSProperties={border:'1px solid rgba(227,183,93,.38)',background:'linear-gradient(151deg,#123b60,#07172a 90%)',boxShadow:'0 9px 18px rgba(0,0,0,.31),inset 0 1px rgba(255,255,255,.12)',borderRadius:21};
   const toolTile = (tool:Tool, favoriteList=false) => {
     const Icon = tool.icon;
@@ -170,35 +241,64 @@ export function SimpleHomePage() {
     </div>;
   };
 
-  return <main style={page}><div style={{maxWidth:900,margin:'0 auto'}}>
+  return <main style={page} onTouchStart={e=>{if(e.touches[0]?.clientX>window.innerWidth-35)touchStart.current=e.touches[0].clientX;}} onTouchEnd={e=>{if(touchStart.current!==null){const end=e.changedTouches[0]?.clientX;if(end!==undefined && touchStart.current-end>65)setDrawerOpen(true);touchStart.current=null;}}}><div style={{maxWidth:900,margin:'0 auto'}}>
     <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:12}}>
       <div>
         <div style={{color:'#ffda82',fontWeight:950,letterSpacing:'2px',fontSize:22}}>BAKR <span style={{color:'#fff'}}>PRO</span></div>
         <div style={{fontSize:11,color:'#b6ccdc',marginTop:3}}>إدارة الكرينات والمعدات</div>
       </div>
       <div style={{display:'flex',gap:7}}>
+        <button type="button" aria-label="فتح القائمة الجانبية اليمنى" onClick={()=>setDrawerOpen(true)} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><Menu size={22}/><span style={{fontSize:11}}>القائمة</span></button>
         <button type="button" aria-label="التخصيص" onClick={()=>{setEditMode(v=>!v);setShowCustomize(v=>!v)}} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
         <button type="button" aria-label="الإعدادات" onClick={()=>navigate('/settings')} style={{...button,padding:10,minHeight:42}}><Settings size={19}/></button>
       </div>
     </header>
-    <div style={{...card,height:160,position:'relative',overflow:'hidden',borderColor:'#d5a452bb',marginBottom:16,background:'#081d35'}}>
-      <img src="/icons/bakr-v3/crane-hero.jpg" alt="كرين ساني" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:'center'}}/>
-      <div style={{position:'absolute',inset:0,background:'linear-gradient(90deg,rgba(3,14,29,.1),rgba(3,14,29,.5) 43%,rgba(3,14,29,.98) 100%)'}}/>
-      <div style={{position:'relative',height:'100%',padding:'22px 17px',display:'flex',flexDirection:'column',justifyContent:'center',maxWidth:'60%',boxSizing:'border-box'}}>
-        <span style={{fontSize:11,color:'#e8bc65',fontWeight:900}}>✦ مركز إدارة أعمالك</span>
-        <strong style={{fontSize:21,lineHeight:1.45,marginTop:7,textShadow:'0 2px 10px #000c'}}>شغلك كله<br/>في مكان واحد</strong>
-        <span style={{fontSize:10,color:'#c9d9e7',marginTop:8}}>وصول أسرع • تنظيم أفضل</span>
-      </div>
-    </div>
-    <div style={{display:'flex',gap:9,alignItems:'center',background:'linear-gradient(150deg,#102d4a,#06182b)',border:'1.5px solid #dbac55',borderRadius:18,marginBottom:20,padding:'7px 12px',boxShadow:'0 5px 20px #0005'}}>
-      <Search color="#f5ca76" size={23}/>
-      <input value={search} onChange={e=>setSearch(e.target.value)} aria-label="بحث عن سائق أو أداة" placeholder="ابحث عن سائق، معدة، فاتورة..." style={{border:0,outline:'none',background:'transparent',color:'#fff',fontFamily:'inherit',fontSize:14,flex:1,minWidth:0,padding:'12px 0'}}/>
-      {search && <button type="button" aria-label="مسح البحث" onClick={()=>setSearch('')} style={{border:0,background:'transparent',color:'#e0c58a'}}><X size={19}/></button>}
-    </div>
 
+    {heroPrefs.order.map((widget)=>{
+      if(widget==='hero'&&!heroPrefs.showHero)return null;
+      if(widget==='ai'&&!heroPrefs.showAI)return null;
+      if(widget==='search'&&!heroPrefs.showSearch)return null;
+      if(widget==='hero')return <section key="hero" style={{...card,height:heroPrefs.heroHeight,position:'relative',overflow:'hidden',borderColor:'#d5a452bb',marginBottom:12,background:'#081d35'}}>
+        <img src={heroImage||'/icons/bakr-v3/crane-hero.jpg'} alt="صورة الرئيسية" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:`center ${heroPrefs.imagePosition}%`}}/>
+        <div style={{position:'absolute',inset:0,background:'linear-gradient(90deg,rgba(3,14,29,.28),rgba(3,14,29,.65) 50%,rgba(3,14,29,.91))'}}/>
+        <div style={{position:'relative',height:'100%',display:'flex',flexDirection:'column',justifyContent:'center',padding:'16px 18px',boxSizing:'border-box',textAlign:heroPrefs.textAlign,alignItems:heroPrefs.textAlign==='center'?'center':heroPrefs.textAlign==='left'?'flex-end':'flex-start'}}>
+          <span style={{fontSize:11,color:'#f2c975',fontWeight:900}}>{heroPrefs.label}</span>
+          <strong style={{fontSize:21,lineHeight:1.55,marginTop:4,maxWidth:'80%',whiteSpace:'pre-wrap',textShadow:'0 2px 9px #000'}}>{heroPrefs.title}</strong>
+          <span style={{fontSize:11,color:'#d4e2ee',marginTop:5}}>{heroPrefs.subtitle}</span>
+        </div>
+        <button type="button" onClick={()=>{setHeroEditor(true);setShowCustomize(true)}} aria-label="تغيير الصورة والكلام" style={{position:'absolute',left:9,bottom:9,...smallAction,background:'rgba(10,27,46,.91)',padding:'6px 10px',minHeight:32}}>✎ تعديل البنر</button>
+      </section>;
+      if(widget==='ai')return <button key="ai" type="button" onClick={()=>navigate('/ai')} style={{width:'100%',textAlign:'right',cursor:'pointer',marginBottom:12,background:'linear-gradient(105deg,#271d58,#18284f 55%,#10243b)',border:'1px solid #aa91f0',borderRadius:17,padding:'15px 15px',color:'#fff',fontFamily:'inherit',display:'flex',gap:13,alignItems:'center',boxShadow:'0 8px 22px #0005'}}>
+        <span style={{width:49,height:49,borderRadius:14,background:'linear-gradient(150deg,#624ac9,#32267a)',display:'grid',placeItems:'center',flexShrink:0}}><Bot size={28} color="#f7e6ff"/></span>
+        <span style={{flex:1,display:'grid',gap:4}}><strong style={{fontSize:18}}>BAKR AI <span style={{fontSize:12,color:'#dbc9ff'}}>مساعدك الذكي</span></strong><small style={{fontSize:11,color:'#d8d0f1'}}>اسأل عن السلف والسائقين والفواتير والتقارير</small></span><ChevronLeft size={23}/>
+      </button>;
+      return <div key="search" style={{display:'flex',gap:9,alignItems:'center',background:'linear-gradient(150deg,#102d4a,#06182b)',border:'1.5px solid #dbac55',borderRadius:18,marginBottom:18,padding:'7px 12px',boxShadow:'0 5px 20px #0005'}}>
+        <Search color="#f5ca76" size={23}/>
+        <input value={search} onChange={e=>setSearch(e.target.value)} aria-label="بحث عن سائق أو أداة" placeholder="ابحث عن سائق، معدة، فاتورة..." style={{border:0,outline:'none',background:'transparent',color:'#fff',fontFamily:'inherit',fontSize:14,flex:1,minWidth:0,padding:'12px 0'}}/>
+        {search&&<button type="button" aria-label="مسح البحث" onClick={()=>setSearch('')} style={{border:0,background:'transparent',color:'#e0c58a'}}><X size={19}/></button>}
+      </div>;
+    })}
+    {heroEditor && <section style={{...card,padding:15,marginBottom:15,borderColor:'#cfab64'}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:13}}><strong style={{color:'#f2d38a',fontSize:16}}>تغيير صورة البنر والنص ومكانه</strong><button type="button" style={smallAction} onClick={()=>setHeroEditor(false)}><X size={16}/></button></div>
+      <label style={{display:'block',fontSize:12,color:'#dbe8f5',marginBottom:11}}><ImagePlus size={15} style={{verticalAlign:'middle',marginLeft:6}}/>اختر صورة من معرض الجوال<input type="file" accept="image/*" onChange={e=>{void changeHeroImage(e.target.files?.[0]);e.currentTarget.value='';}} style={{display:'block',marginTop:8,width:'100%',fontSize:12,color:'#fff'}}/></label>
+      <label style={{display:'grid',gap:5,fontSize:12,marginBottom:10}}>العنوان<input value={heroPrefs.title} onChange={e=>updateHero({title:e.target.value})} style={inputStyle}/></label>
+      <label style={{display:'grid',gap:5,fontSize:12,marginBottom:10}}>العبارة العلوية<input value={heroPrefs.label} onChange={e=>updateHero({label:e.target.value})} style={inputStyle}/></label>
+      <label style={{display:'grid',gap:5,fontSize:12,marginBottom:10}}>الوصف الصغير<input value={heroPrefs.subtitle} onChange={e=>updateHero({subtitle:e.target.value})} style={inputStyle}/></label>
+      <label style={{display:'grid',gap:7,fontSize:12,marginBottom:12}}>مكان الكتابة<select value={heroPrefs.textAlign} onChange={e=>updateHero({textAlign:e.target.value as HeroPrefs['textAlign']})} style={inputStyle}><option value="right">يمين</option><option value="center">وسط</option><option value="left">يسار</option></select></label>
+      <label style={{display:'grid',gap:5,fontSize:12,marginBottom:12}}>تحريك الصورة داخل البنر: {heroPrefs.imagePosition}%<input type="range" min="0" max="100" value={heroPrefs.imagePosition} onChange={e=>updateHero({imagePosition:Number(e.target.value)})}/></label>
+      <label style={{display:'grid',gap:5,fontSize:12,marginBottom:12}}>ارتفاع الصورة: {heroPrefs.heroHeight}px<input type="range" min="120" max="300" value={heroPrefs.heroHeight} onChange={e=>updateHero({heroHeight:Number(e.target.value)})}/></label>
+      {imageError&&<p role="alert" style={{color:'#ffb0ae',fontSize:12}}>{imageError}</p>}
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" style={smallAction} onClick={restoreHero}><RotateCcw size={14}/> استعادة الصورة الأصلية</button><button type="button" style={{...smallAction,background:'#b68c42',color:'#071b2d'}} onClick={()=>setHeroEditor(false)}><Save size={14}/> تم</button></div>
+    </section>}
     {showCustomize && <section style={{...card,padding:13,marginBottom:15,borderColor:'#f5c669'}}>
       <div style={{fontSize:15,fontWeight:900,color:'#f5d287'}}>✦ تخصيص وترتيب الواجهة</div>
       <p style={{fontSize:12,lineHeight:1.9,color:'#c7d8e9'}}>اسحب الخانة من المقبض، أو استخدم الأسهم لتغيير مكانها. اختر تكبير أو تصغير، وأضف للمفضلة أو أخفِ أي أداة. التغييرات محفوظة تلقائياً على هذا الجهاز.</p>
+      <div style={{background:'#071b30',border:'1px solid #3a5570',borderRadius:12,padding:10,marginBottom:12}}>
+        <strong style={{fontSize:13,color:'#e7c98c'}}>ترتيب أقسام أعلى الرئيسية</strong>
+        <p style={{fontSize:11,color:'#b1c6d7',lineHeight:1.6}}>غيّر مكان الصورة وبكر AI والبحث، وأخفِ أي قسم إذا رغبت.</p>
+        {heroPrefs.order.map((id,i)=>{const label=id==='hero'?'صورة الكرين والكلام':id==='ai'?'مستطيل BAKR AI':'البحث الشامل';const on=id==='hero'?heroPrefs.showHero:id==='ai'?heroPrefs.showAI:heroPrefs.showSearch;return <div key={id} style={{display:'flex',gap:6,alignItems:'center',padding:'7px 0',borderTop:'1px solid #2c4258'}}><span style={{flex:1,fontSize:12}}>{label}</span><button type="button" style={smallAction} onClick={()=>moveWidget(id,-1)} disabled={i===0}>↑</button><button type="button" style={smallAction} onClick={()=>moveWidget(id,1)} disabled={i===heroPrefs.order.length-1}>↓</button><button type="button" style={smallAction} onClick={()=>updateHero(id==='hero'?{showHero:!on}:id==='ai'?{showAI:!on}:{showSearch:!on})}>{on?'إخفاء':'إظهار'}</button></div>})}
+        <button type="button" onClick={()=>setHeroEditor(v=>!v)} style={{...smallAction,marginTop:10,width:'100%'}}><Type size={15} style={{verticalAlign:'middle'}}/> تغيير الصورة والعبارة ومكان الكلام</button>
+      </div>
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
         <button type="button" style={smallAction} onClick={()=>{setShowAll(true);document.getElementById('bakr-all-tools')?.scrollIntoView({behavior:'smooth'});}}>ترتيب كل التطبيقات</button>
         <button type="button" style={smallAction} onClick={()=>{setShowAll(true);setShowHidden(true)}}>إدارة المخفية</button>
@@ -225,6 +325,15 @@ export function SimpleHomePage() {
       </div>
       <p style={{fontSize:11,color:'#91a8bb',lineHeight:1.9,textAlign:'center'}}>إخفاء الأداة لا يحذفها ولا يمس حساباتك، ويمكن استعادتها في أي وقت.</p>
     </>}
+    {drawerOpen && <div dir="rtl" role="presentation" style={{position:'fixed',inset:0,zIndex:20000,display:'flex',justifyContent:'flex-start'}}>
+      <button type="button" aria-label="إغلاق القائمة الجانبية" onClick={()=>setDrawerOpen(false)} style={{position:'absolute',inset:0,background:'rgba(0,0,0,.69)',border:0}}/>
+      <aside role="dialog" aria-modal="true" aria-label="قائمة BAKR PRO الجانبية" style={{position:'relative',height:'100%',width:'min(86vw,360px)',background:'linear-gradient(170deg,#102d4a,#061223)',borderLeft:'2px solid #bc9853',boxShadow:'-8px 0 35px #0009',overflowY:'auto',padding:'18px 13px 42px',boxSizing:'border-box'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:15}}><div><strong style={{fontSize:21,color:'#f7d78d'}}>BAKR PRO</strong><div style={{color:'#bbcddd',fontSize:11,marginTop:4}}>جميع الأقسام في مكان واحد</div></div><button type="button" onClick={()=>setDrawerOpen(false)} style={smallAction}><X size={20}/></button></div>
+        <div style={{display:'flex',alignItems:'center',gap:8,border:'1px solid #57708a',borderRadius:12,padding:'6px 10px',marginBottom:14}}><Search size={18}/><input value={drawerSearch} onChange={e=>setDrawerSearch(e.target.value)} placeholder="ابحث داخل القائمة" aria-label="بحث القائمة الجانبية" style={{background:'transparent',border:0,outline:0,color:'#fff',width:'100%',fontSize:14,padding:'9px 0'}}/></div>
+        <button type="button" style={{...button,width:'100%',textAlign:'right',marginBottom:10}} onClick={()=>{setDrawerOpen(false);setHeroEditor(true);setShowCustomize(true);window.scrollTo({top:0,behavior:'smooth'});}}><SlidersHorizontal size={18} style={{verticalAlign:'middle',marginLeft:8}}/> تخصيص الواجهة والصورة</button>
+        {['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><div key={group} style={{marginBottom:13}}><div style={{fontSize:12,color:'#f1d08b',fontWeight:900,margin:'13px 3px 8px'}}>{group}</div>{tools.filter(t=>t.group===group && (t.label+' '+t.hint).includes(drawerSearch.trim())).map(t=>{const Icon=t.icon;return <button key={t.id} type="button" onClick={()=>{setDrawerOpen(false);navigate(t.to)}} style={{display:'flex',gap:10,alignItems:'center',width:'100%',textAlign:'right',border:0,background:'transparent',padding:'11px 8px',borderBottom:'1px solid #243d57',color:'#e8f0f7',fontFamily:'inherit',fontSize:13,cursor:'pointer'}}><Icon size={19} color="#dfba73"/><span>{t.label}</span></button>})}</div>)}
+      </aside>
+    </div>}
     <nav aria-label="التنقل الرئيسي" style={{position:'fixed',left:10,right:10,bottom:'calc(env(safe-area-inset-bottom,0px) + 8px)',maxWidth:670,margin:'0 auto',zIndex:1000,display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:4,border:'1px solid #c99c52',borderRadius:22,background:'linear-gradient(155deg,rgba(13,43,69,.98),rgba(3,16,30,.99))',boxShadow:'0 7px 25px #000b',padding:8}}>
       {([{label:'الرئيسية',icon:Home,to:'/'},{label:'السائقون',icon:HardHat,to:'/drivers'},{label:'إضافة',icon:Plus,to:'/add'},{label:'العملاء',icon:Users,to:'/customers'},{label:'المزيد',icon:LayoutGrid,to:'more'}] as const).map(item=>{const Icon=item.icon;return <button key={item.label} type="button" onClick={()=>item.to==='more'?jumpToTools():navigate(item.to)} style={{border:'none',borderRadius:12,padding:'8px 0',color:item.to==='/'?'#ffe4a5':'#c6d5e3',background:item.to==='/'?'linear-gradient(155deg,#7b521d,#3d2b16)':'transparent',display:'grid',placeItems:'center',gap:5,fontFamily:'inherit',fontSize:10,fontWeight:900,cursor:'pointer'}}><Icon size={22}/>{item.label}</button>})}
     </nav>
