@@ -27,35 +27,115 @@ function openDB(): Promise<IDBDatabase> {
     request.onblocked = () => reject(new Error('قاعدة البيانات مستخدمة في نافذة أخرى'));
   });
 }
-async function transaction<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+// New layout: each table is a separate IndexedDB value. The original `main`
+// and localStorage snapshot stay intact as migration-time recovery copies.
+const MANIFEST = 'tables-v2-manifest';
+const tableKey = (name: string) => `tables-v2:${name}`;
+type Context = { store: IDBObjectStore; read: <R>(key: string, cb: (v: R | undefined) => void) => void; finish: (value: any) => void };
+
+async function runTransaction<T>(mode: IDBTransactionMode, work: (ctx: Context) => void): Promise<T> {
   const db = await openDB();
   return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(STORE, mode);
-    const request = fn(tx.objectStore(STORE));
+    let tx: IDBTransaction;
+    try { tx = db.transaction(STORE, mode); } catch (e) { db.close(); reject(e); return; }
+    const store = tx.objectStore(STORE);
     let result: T;
-    request.onsuccess = () => { result = request.result; };
-    tx.oncomplete = () => { db.close(); resolve(result); };
-    tx.onerror = () => { db.close(); reject(tx.error ?? request.error ?? new Error('فشل تخزين البيانات')); };
-    tx.onabort = () => { db.close(); reject(tx.error ?? new Error('أُلغي حفظ البيانات')); };
+    let failure: unknown;
+    let finished = false;
+    const guard = (fn: () => void) => { try { fn(); } catch (e) { failure = e; try { tx.abort(); } catch {} } };
+    const ctx: Context = {
+      store,
+      read: <R>(key: string, cb: (v: R | undefined) => void) => {
+        const request = store.get(key);
+        request.onsuccess = () => guard(() => cb(request.result as R | undefined));
+      },
+      finish: (value: T) => { result = value; finished = true; },
+    };
+    tx.oncomplete = () => { db.close(); if (finished) resolve(result); else reject(new Error('لم تكتمل عملية قاعدة البيانات')); };
+    tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('أُلغي حفظ البيانات')); };
+    guard(() => work(ctx));
+  });
+}
+
+function manifestNames(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some(x => typeof x !== 'string') || new Set(value).size !== value.length || TABLES.some(t => !value.includes(t))) {
+    throw new Error('فهرس قاعدة البيانات غير صالح؛ لم يتم استبدال البيانات');
+  }
+  return value;
+}
+function checkedRows(value: unknown, table: string): Row[] {
+  if (!Array.isArray(value) || value.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw new Error(`سجلات غير صالحة: ${table}`);
+  return value;
+}
+
+// Both all table copies and the marker are committed in one transaction.
+// A failed or interrupted copy cannot make a partially migrated DB authoritative.
+async function ensureMigrated(): Promise<void> {
+  await runTransaction<void>('readwrite', ({store, read, finish}) => {
+    read<unknown>(MANIFEST, marker => {
+      if (marker !== undefined) { manifestNames(marker); finish(undefined); return; }
+      read<unknown>('main', existing => {
+        let source = existing;
+        if (source === undefined) {
+          const raw = localStorage.getItem(KEY);
+          source = raw === null ? initialDB() : JSON.parse(raw);
+        }
+        if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error('تعذر قراءة قاعدة البيانات القديمة');
+        const complete = Object.fromEntries(Object.entries(source));
+        for (const t of TABLES) if (!Object.prototype.hasOwnProperty.call(complete, t)) complete[t] = [];
+        const valid = validateOfflineDatabase(complete);
+        for (const [t, rows] of Object.entries(valid)) store.put(rows, tableKey(t));
+        store.put(Object.keys(valid), MANIFEST);
+        finish(undefined);
+      });
+    });
+  });
+}
+
+type TableResult<T> = { value: T; next?: Row[] };
+async function withTable<T>(name: string, write: boolean, operation: (rows: Row[]) => TableResult<T>): Promise<T> {
+  await ensureMigrated();
+  return runTransaction<T>(write ? 'readwrite' : 'readonly', ({store, read, finish}) => {
+    read<unknown>(MANIFEST, marker => {
+      const names = manifestNames(marker);
+      const run = (rows: Row[]) => {
+        const {value, next} = operation(rows);
+        if (next !== undefined) {
+          if (!write) throw new Error('عملية كتابة غير صالحة');
+          store.put(checkedRows(next, name), tableKey(name));
+          if (!names.includes(name)) store.put([...names, name], MANIFEST);
+        }
+        finish(value);
+      };
+      if (!names.includes(name)) run([]);
+      else read<unknown>(tableKey(name), rows => run(checkedRows(rows, name)));
+    });
   });
 }
 async function load(): Promise<DB> {
-  const existing = await transaction('readonly', store => store.get('main')) as DB | undefined;
-  if (existing) return existing;
-  // Import the complete legacy database; never delete or overwrite the original.
-  let legacy: DB | undefined;
-  const raw = localStorage.getItem(KEY);
-  if (raw) {
-    try { legacy = JSON.parse(raw) as DB; }
-    catch { throw new Error('تعذر قراءة النسخة القديمة؛ لم يتم حذف أي بيانات'); }
-  }
-  const db = legacy ?? initialDB();
-  for (const table of TABLES) if (!Array.isArray(db[table])) db[table] = [];
-  await transaction('readwrite', store => store.put(db, 'main'));
-  return db;
+  await ensureMigrated();
+  return runTransaction<DB>('readonly', ({read, finish}) => {
+    read<unknown>(MANIFEST, marker => {
+      const names = manifestNames(marker);
+      const entries: [string, Row[]][] = [];
+      for (const name of names) read<unknown>(tableKey(name), rows => {
+        entries.push([name, checkedRows(rows, name)]);
+        if (entries.length === names.length) finish(Object.fromEntries(entries));
+      });
+    });
+  });
 }
 async function save(db: DB): Promise<void> {
-  await transaction('readwrite', store => store.put(db, 'main'));
+  await ensureMigrated();
+  await runTransaction<void>('readwrite', ({store, read, finish}) => {
+    read<unknown>(MANIFEST, marker => {
+      const names = manifestNames(marker);
+      for (const name of names) if (!Object.prototype.hasOwnProperty.call(db, name)) store.delete(tableKey(name));
+      for (const [name, rows] of Object.entries(db)) store.put(rows, tableKey(name));
+      store.put(Object.keys(db), MANIFEST);
+      finish(undefined);
+    });
+  });
 }
 class Query {
   table: string; op='select'; payload:any=null; filters:Array<[string,string,any]>=[]; orderBy?:[string,boolean];
@@ -78,27 +158,25 @@ class Query {
     // Serialize all operations, including reads, to prevent lost updates.
     const action = async () => {
       try {
-        const db=await load(); if(!db[this.table]) db[this.table]=[]; let rows=db[this.table];
+        return await withTable<any>(this.table, this.op !== 'select', (rows) => {
         if(this.op==='select'){
           let out=rows.filter(r=>this.match(r));
           if(this.orderBy){const [k,asc]=this.orderBy; out=[...out].sort((a,b)=>String(a[k]??'').localeCompare(String(b[k]??''))*(asc?1:-1));}
-          const data=single?(out[0]??null):out; return {data,error:required&&!data?new Error('Not found'):null};
+          const data=single?(out[0]??null):out; return {value:{data,error:required&&!data?new Error('Not found'):null}};
         }
         if(this.op==='insert'){
           const list=Array.isArray(this.payload)?this.payload:[this.payload]; const now=new Date().toISOString();
           const made=list.map((x:any)=>({...x,id:x.id??uid(),created_at:x.created_at??now}));
-          db[this.table].push(...made); await save(db);
-          return {data:single?made[0]:made,error:null};
+          return {next:[...rows,...made],value:{data:single?made[0]:made,error:null}};
         }
         if(this.op==='update'){
           const changed:Row[]=[];
-          db[this.table]=rows.map(r=>this.match(r)?(changed.push({...r,...this.payload}),{...r,...this.payload}):r);
-          await save(db);
-          return {data:single?(changed[0]??null):changed,error:required&&!changed[0]?new Error('Not found'):null};
+          const next=rows.map(r=>this.match(r)?(changed.push({...r,...this.payload}),{...r,...this.payload}):r);
+          return {next,value:{data:single?(changed[0]??null):changed,error:required&&!changed[0]?new Error('Not found'):null}};
         }
         if(this.op==='delete'){
-          const removed=rows.filter(r=>this.match(r)); db[this.table]=rows.filter(r=>!this.match(r)); await save(db);
-          return {data:removed,error:null};
+          const removed=rows.filter(r=>this.match(r)); const next=rows.filter(r=>!this.match(r));
+          return {next,value:{data:removed,error:null}};
         }
         if(this.op==='upsert'){
           const list=Array.isArray(this.payload)?this.payload:[this.payload]; const made:Row[]=[];
@@ -110,9 +188,10 @@ class Query {
             const val={...(idx>=0?rows[idx]:{}),...x,id:x.id??(idx>=0?rows[idx].id:uid()),created_at:x.created_at??(idx>=0?rows[idx].created_at:new Date().toISOString())};
             if(idx>=0) rows[idx]=val; else rows.push(val); made.push(val);
           }
-          await save(db); return {data:single?made[0]:made,error:null};
+          return {next:rows,value:{data:single?made[0]:made,error:null}};
         }
-        return {data:null,error:null};
+        return {value:{data:null,error:null}};
+        });
       } catch(error){return {data:null,error};}
     };
     const result = queue.then(action, action);
