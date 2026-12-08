@@ -41,7 +41,40 @@ const tools: Tool[] = [
   { id:'command',label:'مركز التشغيل',hint:'تنبيهات وإدارة اليوم',to:'/command-center',icon:CalendarDays,group:'الإعدادات والحماية' },
   { id:'about',label:'حول التطبيق',hint:'معلومات التطبيق',to:'/about',icon:FileText,group:'الإعدادات والحماية' },
 ];
-const ARTWORK: Record<string,string> = { drivers:'drivers',equipment:'equipment',customers:'customers',invoices:'invoices',expenses:'expenses',trips:'trips',ai:'ai',quote:'quote',reports:'reports',backup:'backup',recycle:'recycle',workInvoice:'invoices',rentalInvoice:'invoices',expensesGeneral:'expenses',dailyCalculator:'trips',qualify:'drivers',equipmentDocs:'equipment',monthly:'monthly',reminders:'monthly' };
+const ARTWORK: Record<string,string> = {
+  'drivers': 'tool-drivers',
+  'equipment': 'tool-equipment',
+  'customers': 'tool-customers',
+  'invoices': 'tool-invoices',
+  'expenses': 'tool-expenses',
+  'trips': 'tool-trips',
+  'ai': 'tool-ai',
+  'quote': 'tool-quote',
+  'reports': 'tool-reports',
+  'transactions': 'tool-transactions',
+  'monthly': 'tool-monthly',
+  'workInvoice': 'tool-workInvoice',
+  'rentalInvoice': 'tool-rentalInvoice',
+  'qualify': 'tool-qualify',
+  'equipmentDocs': 'tool-equipmentDocs',
+  'receivables': 'tool-receivables',
+  'reminders': 'tool-reminders',
+  'withdrawals': 'tool-withdrawals',
+  'opportunities': 'tool-opportunities',
+  'radar': 'tool-radar',
+  'partners': 'tool-partners',
+  'marketing': 'tool-marketing',
+  'whatsapp': 'tool-whatsapp',
+  'calculator': 'tool-calculator',
+  'dailyCalculator': 'tool-dailyCalculator',
+  'expensesGeneral': 'tool-expensesGeneral',
+  'backup': 'tool-backup',
+  'recycle': 'tool-recycle',
+  'settings': 'tool-settings',
+  'old': 'tool-old',
+  'command': 'tool-command',
+  'about': 'tool-about',
+};
 const defaults = ['drivers','equipment','customers','invoices','expenses','trips'];
 type Prefs = { favorites: string[]; hidden: string[]; order: string[]; large: string[] };
 const toolIds = tools.map(t => t.id);
@@ -121,8 +154,8 @@ export function SimpleHomePage() {
     const artwork=ARTWORK[tool.id];
     return <div key={tool.id} data-bakr-tool={tool.id} draggable={editMode} onDragStart={e=>{if(!editMode)return; e.dataTransfer.setData('text/plain',tool.id);setActiveDrag(tool.id);}} onDragOver={e=>{if(editMode)e.preventDefault();}} onDrop={e=>{if(!editMode)return;e.preventDefault();const from=e.dataTransfer.getData('text/plain')||activeDrag;if(from)putBefore(from,tool.id);setActiveDrag(null);}} onDragEnd={()=>setActiveDrag(null)} style={{...card,minWidth:0,padding:'11px 8px 12px',overflow:'hidden',position:'relative',gridColumn:prefs.large.includes(tool.id)?'span 2':undefined,borderColor:activeDrag===tool.id?'#ffe6a8':'rgba(227,183,93,.38)'}}>
       {editMode && <div onTouchStart={e=>{touchDrag.current={id:tool.id,at:Date.now()};}} onTouchEnd={e=>{const first=e.changedTouches[0];const target=first?document.elementFromPoint(first.clientX,first.clientY)?.closest('[data-bakr-tool]')?.getAttribute('data-bakr-tool'):null;if(touchDrag.current?.id===tool.id && Date.now()-touchDrag.current.at>350 && target){putBefore(tool.id,target);}touchDrag.current=null;}} style={{touchAction:'none',background:'#192e49',color:'#f8d88e',borderRadius:10,padding:'8px',textAlign:'center',fontSize:12,marginBottom:8,cursor:'grab',userSelect:'none'}}>☰ اضغط مطولاً واسحب لترتيب الخانة</div>}
-      <button type="button" onClick={()=>{if(!editMode)navigate(tool.to)}} style={{border:0,background:'transparent',width:'100%',cursor:'pointer',fontFamily:'inherit',color:'#fff',display:'flex',flexDirection:'column',alignItems:'center',gap:5,padding:0,minHeight:162}}>
-        {artwork ? <img src={`/icons/luxury/${artwork}.png`} alt="" loading="lazy" style={{width:'100%',maxWidth:175,height:108,objectFit:'cover',borderRadius:13,boxShadow:'0 7px 16px #0008',border:'1px solid #d1a45869'}}/> :
+      <button type="button" onClick={()=>{if(!editMode)navigate(tool.to)}} style={{border:0,background:'transparent',width:'100%',cursor:'pointer',fontFamily:'inherit',color:'#fff',display:'flex',flexDirection:'column',alignItems:'center',gap:5,padding:0,minHeight:176}}>
+        {artwork ? <img src={`/icons/bakr-v3/${artwork}.webp`} alt="" loading="lazy" style={{width:'100%',maxWidth:175,height:120,objectFit:'cover',borderRadius:13,boxShadow:'0 7px 16px #0008',border:'1px solid #d1a45869'}}/> :
           <span style={{display:'grid',placeItems:'center',width:'100%',maxWidth:175,height:108,borderRadius:14,background:'linear-gradient(145deg,#224d78,#0a2039)',color:'#ebc47b'}}><Icon size={48}/></span>}
         <strong style={{fontSize:14,lineHeight:1.45,textAlign:'center',padding:'0 3px'}}>{tool.label}</strong>
         <span style={{fontSize:10,lineHeight:1.45,color:'#b6c8d9',textAlign:'center'}}>{tool.hint}</span>
@@ -149,7 +182,7 @@ export function SimpleHomePage() {
       </div>
     </header>
     <div style={{...card,height:160,position:'relative',overflow:'hidden',borderColor:'#d5a452bb',marginBottom:16,background:'#081d35'}}>
-      <img src="/icons/luxury/crane-hero.jpg" alt="كرين ساني" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:'center'}}/>
+      <img src="/icons/bakr-v3/crane-hero.jpg" alt="كرين ساني" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:'center'}}/>
       <div style={{position:'absolute',inset:0,background:'linear-gradient(90deg,rgba(3,14,29,.1),rgba(3,14,29,.5) 43%,rgba(3,14,29,.98) 100%)'}}/>
       <div style={{position:'relative',height:'100%',padding:'22px 17px',display:'flex',flexDirection:'column',justifyContent:'center',maxWidth:'60%',boxSizing:'border-box'}}>
         <span style={{fontSize:11,color:'#e8bc65',fontWeight:900}}>✦ مركز إدارة أعمالك</span>
@@ -182,7 +215,7 @@ export function SimpleHomePage() {
       <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:11}}>{favorites.map(t=>toolTile(t,true))}</div>
       {!favorites.length&&<p style={{...card,padding:15}}>لا توجد مفضلة. افتح «كل الأدوات» وخصّص الصفحة من الأعلى.</p>}
       <div id="bakr-all-tools" style={{...card,marginTop:20,padding:14,scrollMarginTop:20}}>
-        <button type="button" onClick={()=>setShowAll(v=>!v)} style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:'transparent',border:0,color:'#f8d993',width:'100%',fontFamily:'inherit',fontSize:16,fontWeight:900,cursor:'pointer'}}><span><LayoutGrid size={19} style={{verticalAlign:'middle',marginLeft:8}}/>كل الأدوات الأخرى</span><ChevronDown size={20} style={{transform:showAll?'rotate(180deg)':'none'}}/></button>
+        <button type="button" onClick={()=>setShowAll(v=>!v)} style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:'transparent',border:0,color:'#f8d993',width:'100%',fontFamily:'inherit',fontSize:16,fontWeight:900,cursor:'pointer'}}><span><LayoutGrid size={19} style={{verticalAlign:'middle',marginLeft:8}}/>جميع التطبيقات والأدوات</span><ChevronDown size={20} style={{transform:showAll?'rotate(180deg)':'none'}}/></button>
         {showAll && <div style={{marginTop:17}}>
           {['العمل اليومي','أعمال إضافية','الإعدادات والحماية'].map(group=><section key={group} style={{marginBottom:22}}><h3 style={{fontSize:13,color:'#e9c777'}}>{group}</h3><div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>{visibleTools.filter(t=>t.group===group && !prefs.favorites.includes(t.id)).map(t=>toolTile(t,false))}</div></section>)}
           <button type="button" onClick={()=>setShowHidden(v=>!v)} style={{...button,width:'100%'}}><Eye size={15} style={{verticalAlign:'middle',marginLeft:6}}/> الأدوات المخفية ({hiddenTools.length})</button>
