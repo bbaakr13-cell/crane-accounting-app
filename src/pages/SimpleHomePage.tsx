@@ -106,17 +106,75 @@ type Prefs = { favorites: string[]; hidden: string[]; order: string[]; large: st
 const toolIds = tools.map(t => t.id);
 const normalizeIds = (value: unknown): string[] => Array.isArray(value) ? Array.from(new Set(value.filter((id): id is string => typeof id === 'string' && toolIds.includes(id)))) : [];
 const orderTools = (items: Tool[], order: string[]) => items.slice().sort((a,b) => { const ai=order.indexOf(a.id); const bi=order.indexOf(b.id); return (ai<0?10000+toolIds.indexOf(a.id):ai)-(bi<0?10000+toolIds.indexOf(b.id):bi); });
-const initialPrefs = (): Prefs => {
+// Save UI layout independently of financial records. IndexedDB backs up
+// the tiny layout settings when WebView localStorage is full (e.g. banner images).
+type SavedPrefs = Prefs & { _savedAt?: number };
+const UI_DB = 'bakr_pro_ui_layout_v1';
+const UI_STORE = 'preferences';
+const UI_RECORD = 'home';
+function normalizePrefs(raw: any): Prefs {
+  const value = raw && typeof raw === 'object' ? raw : {};
+  const order = normalizeIds(value.order);
+  return {
+    favorites: Array.isArray(value.favorites) ? normalizeIds(value.favorites) : [...defaults],
+    hidden: normalizeIds(value.hidden),
+    order: [...order, ...toolIds.filter(x => !order.includes(x))],
+    large: normalizeIds(value.large),
+  };
+}
+function storedPrefsFromLocal(): SavedPrefs | null {
   try {
-    const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    return {
-      favorites: Array.isArray(parsed.favorites) ? normalizeIds(parsed.favorites) : defaults,
-      hidden: normalizeIds(parsed.hidden),
-      order: [...normalizeIds(parsed.order), ...toolIds.filter(x => !normalizeIds(parsed.order).includes(x))],
-      large: normalizeIds(parsed.large)
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return {...normalizePrefs(parsed), _savedAt: Number(parsed?._savedAt)||0};
+  } catch { return null; }
+}
+const initialPrefs = (): Prefs => normalizePrefs(storedPrefsFromLocal());
+function openUiDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+    const request = indexedDB.open(UI_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(UI_STORE)) db.createObjectStore(UI_STORE);
     };
-  } catch { return { favorites: defaults, hidden: [], order: toolIds, large: [] }; }
-};
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Cannot open settings database'));
+  });
+}
+async function readUiDb(): Promise<SavedPrefs | null> {
+  const db = await openUiDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction(UI_STORE, 'readonly').objectStore(UI_STORE).get(UI_RECORD);
+      req.onsuccess = () => resolve(req.result ? {...normalizePrefs(req.result), _savedAt: Number(req.result?._savedAt)||0} : null);
+      req.onerror = () => reject(req.error);
+    });
+  } finally { db.close(); }
+}
+async function writeUiDb(saved: SavedPrefs): Promise<void> {
+  const db = await openUiDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(UI_STORE, 'readwrite');
+      tx.objectStore(UI_STORE).put(saved, UI_RECORD);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Could not save layout'));
+      tx.onabort = () => reject(tx.error || new Error('Layout save aborted'));
+    });
+  } finally { db.close(); }
+}
+async function persistLayout(prefs: Prefs): Promise<boolean> {
+  const value: SavedPrefs = {...prefs, _savedAt: Date.now()};
+  let localOk = false;
+  let dbOk = false;
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(value)); localOk = true; }
+  catch (error) { console.warn('Layout local storage full or blocked:', error); }
+  try { await writeUiDb(value); dbOk = true; }
+  catch (error) { console.warn('Layout IndexedDB unavailable:', error); }
+  return localOk || dbOk;
+}
 type DriverLite = { id: string | number; name: string; phone?: string; equipment?: string };
 function readDrivers(): DriverLite[] {
   try { const rows = JSON.parse(localStorage.getItem(DRIVER_KEY) || '[]'); return Array.isArray(rows) ? rows.filter((x:unknown):x is DriverLite => Boolean(x && typeof x==='object' && 'name' in x)) : []; }
@@ -125,6 +183,8 @@ function readDrivers(): DriverLite[] {
 export function SimpleHomePage() {
   const navigate = useNavigate();
   const [prefs, setPrefs] = useState<Prefs>(initialPrefs);
+  const [prefsReady, setPrefsReady] = useState(false);
+  const [layoutSaveError, setLayoutSaveError] = useState(false);
   const [search, setSearch] = useState('');
   const [editMode, setEditMode] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -178,10 +238,38 @@ export function SimpleHomePage() {
   }
 
 
+  // Prefer the latest saved settings, whether from localStorage or IndexedDB.
+  // Do not overwrite the backup while the page is still loading preferences.
   useEffect(() => {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs)); }
-    catch (error) { console.warn('تعذر حفظ خيارات الرئيسية', error); }
-  }, [prefs]);
+    let mounted = true;
+    (async () => {
+      try {
+        const backup = await readUiDb();
+        const local = storedPrefsFromLocal();
+        if (mounted && backup && (backup._savedAt || 0) > (local?._savedAt || 0)) {
+          setPrefs(normalizePrefs(backup));
+        }
+      } catch (error) { console.warn('No saved layout in IndexedDB:', error); }
+      finally { if (mounted) setPrefsReady(true); }
+    })();
+    return () => { mounted = false; };
+  }, []);
+  useEffect(() => {
+    if (!prefsReady) return;
+    void persistLayout(prefs).then(ok => { if (!ok) setLayoutSaveError(true); });
+  }, [prefs, prefsReady]);
+  async function finishCustomization() {
+    if (!prefsReady) { alert('إعدادات الواجهة لم تكتمل قراءتها. حاول مرة أخرى.'); return; }
+    const ok = await persistLayout(prefs);
+    if (!ok) {
+      setLayoutSaveError(true);
+      alert('لم يتم حفظ ترتيب الخانات. قد يكون تخزين التطبيق ممتلئاً. لا تغادر الصفحة قبل أخذ نسخة احتياطية.');
+      return;
+    }
+    setLayoutSaveError(false);
+    setEditMode(false);
+    setShowCustomize(false);
+  }
   useEffect(() => {
     const refresh = () => setDrivers(readDrivers());
     window.addEventListener('focus', refresh);
@@ -249,7 +337,7 @@ export function SimpleHomePage() {
       </div>
       <div style={{display:'flex',gap:7}}>
         <button type="button" aria-label="فتح القائمة الجانبية اليمنى" onClick={()=>setDrawerOpen(true)} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><Menu size={22}/><span style={{fontSize:11}}>القائمة</span></button>
-        <button type="button" aria-label="التخصيص" onClick={()=>{setEditMode(v=>!v);setShowCustomize(v=>!v)}} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
+        <button type="button" aria-label="التخصيص" onClick={()=>{if(editMode){void finishCustomization();}else{setEditMode(true);setShowCustomize(true);}}} style={{...button,padding:9,minHeight:42,display:'flex',alignItems:'center',gap:5}}><SlidersHorizontal size={19}/><span style={{fontSize:11}}>{editMode?'تم':'تخصيص'}</span></button>
         <button type="button" aria-label="الإعدادات" onClick={()=>navigate('/settings')} style={{...button,padding:10,minHeight:42}}><Settings size={19}/></button>
       </div>
     </header>
@@ -290,6 +378,7 @@ export function SimpleHomePage() {
       {imageError&&<p role="alert" style={{color:'#ffb0ae',fontSize:12}}>{imageError}</p>}
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" style={smallAction} onClick={restoreHero}><RotateCcw size={14}/> استعادة الصورة الأصلية</button><button type="button" style={{...smallAction,background:'#b68c42',color:'#071b2d'}} onClick={()=>setHeroEditor(false)}><Save size={14}/> تم</button></div>
     </section>}
+    {layoutSaveError && <div role="alert" style={{background:'#4a1725',border:'1px solid #ff8292',borderRadius:12,padding:12,marginBottom:12,fontSize:12,color:'#fff'}}>⚠ تعذر حفظ الترتيب. لا تعتمد على التغييرات قبل إعادة المحاولة. يمكنك التحقق من مساحة تخزين التطبيق دون حذف بياناته.</div>}
     {showCustomize && <section style={{...card,padding:13,marginBottom:15,borderColor:'#f5c669'}}>
       <div style={{fontSize:15,fontWeight:900,color:'#f5d287'}}>✦ تخصيص وترتيب الواجهة</div>
       <p style={{fontSize:12,lineHeight:1.9,color:'#c7d8e9'}}>اسحب الخانة من المقبض، أو استخدم الأسهم لتغيير مكانها. اختر تكبير أو تصغير، وأضف للمفضلة أو أخفِ أي أداة. التغييرات محفوظة تلقائياً على هذا الجهاز.</p>
