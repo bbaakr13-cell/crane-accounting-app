@@ -1,3 +1,4 @@
+import LegacyAttachmentManager from '../components/LegacyAttachmentManager';
 import LargeFileLab from '../components/LargeFileLab';
 import DriverMigrationLab from '../components/DriverMigrationLab';
 import { useEffect, useRef, useState } from 'react';
@@ -127,6 +128,7 @@ export default function StorageManagerPage(){
     <p style={{fontSize:12,color:'#e3c98f'}}>BAKR FILES TEST — Build {import.meta.env.VITE_BAKR_TEST_BUILD || 'dev'}</p>
     <h1 style={{color:'#f0cf87',fontSize:25,margin:'20px 0 8px'}}>إدارة مساحة التخزين</h1>
     <p style={{fontSize:13,lineHeight:1.8}}>خزانة الملفات الخاصة بالتطبيق التجريبي. أضف ملفات من جهازك، عاينها، شاركها أو احذفها بنفسك. لا تتضمن حساباتك أو ملفات تطبيقك الأساسي أو النسخ الاحتياطية القديمة. لا يوجد حذف تلقائي هنا.</p>
+    <LegacyAttachmentManager />
     <LargeFileLab />
     <DriverMigrationLab />
     <section style={card}><strong style={{fontSize:25,color:'#f0cf87'}}>{sizeText(total)}</strong><p>{items.length} ملف محفوظ في الخزانة</p>
