@@ -1,3 +1,4 @@
+import { DRIVER_KEY, DRIVER_TRASH_BACKUP_KEY, USE_DRIVER_IDB, createDriverStore, validateDriverRows, validateDriverTrash } from './driverStore';
 import { DOCUMENTS_KEY, DOCUMENT_TRASH_BACKUP_KEY, USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore, validateDocumentRows, validateDocumentTrash } from './equipmentDocumentStore';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
@@ -32,7 +33,7 @@ function dataSnapshot() {
   const data: Record<string,string> = Object.create(null);
   for (let i=0;i<localStorage.length;i++) {
     const key = localStorage.key(i);
-    if (key && key !== DB_SNAPSHOT_KEY && key !== DOCUMENT_TRASH_BACKUP_KEY && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
+    if (key && key !== DB_SNAPSHOT_KEY && key !== DOCUMENT_TRASH_BACKUP_KEY && key !== DRIVER_TRASH_BACKUP_KEY && !(USE_DRIVER_IDB && key===DRIVER_KEY) && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
       const value=localStorage.getItem(key);
       if (value !== null) data[key]=value;
     }
@@ -53,6 +54,11 @@ export async function makeFullBackup(): Promise<FullBackup> {
     const snapshot=await createEquipmentDocumentStore().snapshot();
     local[DOCUMENTS_KEY]=JSON.stringify(snapshot.rows);
     local[DOCUMENT_TRASH_BACKUP_KEY]=JSON.stringify(snapshot.trash);
+  }
+  if(USE_DRIVER_IDB){
+    const snapshot=await createDriverStore().load();
+    local[DRIVER_KEY]=JSON.stringify(snapshot.rows);
+    local[DRIVER_TRASH_BACKUP_KEY]=JSON.stringify(snapshot.trash);
   }
   // Old migrated data can be stale. Keep it in localStorage, but export the
   // actual current database separately, with no stale duplicate in the report.
@@ -75,6 +81,11 @@ export function parseFullBackup(text:string): FullBackup {
       if(!Object.prototype.hasOwnProperty.call(normalized,DOCUMENTS_KEY))throw new Error('نسخة المستندات غير مكتملة');
       validateDocumentRows(JSON.parse(normalized[DOCUMENTS_KEY]));
       validateDocumentTrash(JSON.parse(normalized[DOCUMENT_TRASH_BACKUP_KEY]));
+    }
+    if(Object.prototype.hasOwnProperty.call(normalized,DRIVER_TRASH_BACKUP_KEY)){
+      if(!Object.prototype.hasOwnProperty.call(normalized,DRIVER_KEY))throw new Error('نسخة السائقين غير مكتملة');
+      validateDriverRows(JSON.parse(normalized[DRIVER_KEY]));
+      validateDriverTrash(JSON.parse(normalized[DRIVER_TRASH_BACKUP_KEY]));
     }
     if (o.items !== Object.keys(normalized).length) throw new Error('عدد أقسام النسخة غير مطابق');
   }
@@ -120,7 +131,13 @@ export async function restoreFullBackup(backup:FullBackup) {
   if(!documentStore&&Object.prototype.hasOwnProperty.call(verified.data,DOCUMENT_TRASH_BACKUP_KEY))throw new Error('هذه النسخة تحتاج إصدار التخزين الجديد؛ لم تتغير البيانات');
   const nextDocuments = previousDocuments ? (Object.prototype.hasOwnProperty.call(verified.data,DOCUMENTS_KEY) ? validateDocumentRows(JSON.parse(verified.data[DOCUMENTS_KEY])) : previousDocuments.rows) : null;
   const nextTrash=documentStore&&Object.prototype.hasOwnProperty.call(verified.data,DOCUMENT_TRASH_BACKUP_KEY)?validateDocumentTrash(JSON.parse(verified.data[DOCUMENT_TRASH_BACKUP_KEY])):undefined;
+  const driverStore=USE_DRIVER_IDB?createDriverStore():null;
+  if(!driverStore&&Object.prototype.hasOwnProperty.call(verified.data,DRIVER_TRASH_BACKUP_KEY))throw new Error('نسخة السائقين تحتاج إصدار التخزين الجديد؛ لم تتغير البيانات');
+  const previousDrivers=driverStore?await driverStore.load():null;
+  const nextDrivers=previousDrivers?(Object.prototype.hasOwnProperty.call(verified.data,DRIVER_KEY)?validateDriverRows(JSON.parse(verified.data[DRIVER_KEY])):previousDrivers.rows):null;
+  const nextDriverTrash=previousDrivers?(Object.prototype.hasOwnProperty.call(verified.data,DRIVER_TRASH_BACKUP_KEY)?validateDriverTrash(JSON.parse(verified.data[DRIVER_TRASH_BACKUP_KEY])):previousDrivers.trash):undefined;
   const before = await makeFullBackup();
+  if(previousDrivers&&(before.data[DRIVER_KEY]!==JSON.stringify(previousDrivers.rows)||before.data[DRIVER_TRASH_BACKUP_KEY]!==JSON.stringify(previousDrivers.trash)))throw new Error('تغيرت بيانات السائقين أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
   if(previousDocuments && (before.data[DOCUMENTS_KEY] !== JSON.stringify(previousDocuments.rows)||before.data[DOCUMENT_TRASH_BACKUP_KEY]!==JSON.stringify(previousDocuments.trash))) throw new Error('تغيرت المستندات أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
   const safeName = `BAKR-PRO-BEFORE-RESTORE-${fileStamp()}-${Date.now()}.json`;
   const safeText = JSON.stringify(before);
@@ -129,17 +146,22 @@ export async function restoreFullBackup(backup:FullBackup) {
   const checked = await Filesystem.readFile(safeOpts);
   if (checked.data !== safeText) throw new Error('تعذر التحقق من نسخة الأمان؛ لم تبدأ الاستعادة');
   const existing = dataSnapshot();
-  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY&&key!==DOCUMENT_TRASH_BACKUP_KEY&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
+  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY&&key!==DOCUMENT_TRASH_BACKUP_KEY&&key!==DRIVER_TRASH_BACKUP_KEY&&!(USE_DRIVER_IDB&&key===DRIVER_KEY)&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
   const replaceLocal = (values:Record<string,string>) => withoutRecycleAutoGuard(() => {
     Object.keys(dataSnapshot()).forEach(key => { if (!Object.prototype.hasOwnProperty.call(values,key)) localStorage.removeItem(key); });
     Object.entries(values).forEach(([key,value])=>localStorage.setItem(key,value));
   });
   let restoredRevision:number|undefined;
+  let restoredDriverRevision:number|undefined;
   try {
     replaceLocal(next);
     if(documentStore && previousDocuments && nextDocuments){
       const restored=await documentStore.save(nextDocuments,previousDocuments.revision,nextTrash);
       restoredRevision=restored.revision;
+    }
+    if(driverStore&&previousDrivers&&nextDrivers){
+      const restored=await driverStore.save(nextDrivers,previousDrivers.revision,{trash:nextDriverTrash,archiveRemoved:false});
+      restoredDriverRevision=restored.revision;
     }
     await restoreOfflineDatabaseFromBackup(database);
   } catch(error) {
@@ -147,6 +169,9 @@ export async function restoreFullBackup(backup:FullBackup) {
     try { replaceLocal(existing); } catch(e){rollbackFailures.push(e);}
     if(documentStore && previousDocuments && restoredRevision!==undefined){
       try{await documentStore.save(previousDocuments.rows,restoredRevision,previousDocuments.trash);}catch(e){rollbackFailures.push(e);}
+    }
+    if(driverStore&&previousDrivers&&restoredDriverRevision!==undefined){
+      try{await driverStore.save(previousDrivers.rows,restoredDriverRevision,{trash:previousDrivers.trash,archiveRemoved:false});}catch(e){rollbackFailures.push(e);}
     }
     if(rollbackFailures.length){console.error(rollbackFailures);throw new Error(`تعذرت الاستعادة والتراجع التلقائي. نسخة الأمان محفوظة: ${safeName}`);}
     throw error;
