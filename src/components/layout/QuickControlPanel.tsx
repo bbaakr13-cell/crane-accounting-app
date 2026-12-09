@@ -28,7 +28,7 @@ const CATALOG: CatalogItem[] = [
   { key: 'drivers', title: 'السائقون والمشغلون', subtitle: 'الحسابات والسلف', path: '/drivers', icon: UserRound, tone: 'violet' },
   { key: 'reports', title: 'التقارير', subtitle: 'تقارير الأعمال', path: '/reports', icon: FileBarChart, tone: 'green' },
   { key: 'monthly', title: 'الحساب الشهري', subtitle: 'متابعة الحسابات الشهرية', path: '/monthly', icon: CalendarClock, tone: 'blue' },
-  { key: 'rentals', title: 'التأجير الشهري', subtitle: 'إيجارات المعدات', path: '/monthly-rental', icon: Building2, tone: 'gold' },
+  { key: 'rentals', title: 'الحساب الشهري للمعدات', subtitle: 'متابعة حسابات المعدات الشهرية', path: '/monthly', icon: Building2, tone: 'gold' },
   { key: 'quotations', title: 'عروض الأسعار', subtitle: 'إصدار عرض سعر', path: '/quotation-pro', icon: BriefcaseBusiness, tone: 'violet' },
   { key: 'receivables', title: 'المستحقات', subtitle: 'متابعة التحصيل', path: '/receivables', icon: BadgeDollarSign, tone: 'rose' },
   { key: 'calculator', title: 'حساب اليوم', subtitle: 'حاسبة اليوميات', path: '/daily-calculator', icon: Calculator, tone: 'blue' },
