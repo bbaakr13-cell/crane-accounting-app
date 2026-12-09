@@ -94,11 +94,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bakr-storage-test"
           cp tests/storage-smoke.mjs "$RUNNER_TEMP/bakr-storage-test/"
           cp src/lib/supabase.ts "$RUNNER_TEMP/bakr-storage-test/"
+          cp src/lib/driverMigrationCopy.ts tests/driver-migration-smoke.mjs "$RUNNER_TEMP/bakr-storage-test/"
           cd "$RUNNER_TEMP/bakr-storage-test"
           npm init -y
           npm pkg set type=module
           npm install --no-save fake-indexeddb@6.2.4
           node --experimental-strip-types storage-smoke.mjs
+          node --experimental-strip-types driver-migration-smoke.mjs
 
       - name: Install local PDF preview library
         working-directory: ${{ steps.project.outputs.dir }}
@@ -119,6 +121,7 @@ jobs:
           grep -rlF --include='*.js' 'STORAGE-MANAGER-V2' dist/assets
           grep -rlF --include='*.js' '/storage-manager' dist/assets
           grep -rlF --include='*.js' 'إدارة مساحة التخزين' dist/assets
+          grep -rlF --include='*.js' 'مختبر نقل بيانات السائقين' dist/assets
 
       - name: Verify Capacitor version
         working-directory: ${{ steps.project.outputs.dir }}
@@ -296,6 +299,7 @@ jobs:
               bundle = z.read(path)
               assert b'STORAGE-MANAGER-V2' in bundle and b'BAKR FILES TEST' in bundle, 'Current entry script missing file test UI'
               assert b'/storage-manager' in bundle, 'Current entry script missing route'
+              assert 'مختبر نقل بيانات السائقين'.encode() in bundle, 'Driver migration lab missing from entry script'
               assert any(b'STORAGE-MANAGER-V2' in z.read(n) for n in files), 'Storage manager build marker missing from APK'
               assert any(b'/storage-manager' in z.read(n) for n in files), 'Storage manager route missing from APK'
           print('Verified storage manager marker and route in packaged APK')
