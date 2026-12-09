@@ -1,3 +1,4 @@
+import { readActiveDrivers } from '@/lib/driverStore';
 import { USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore } from '@/lib/equipmentDocumentStore';
 import {
   Bot, Send, Sparkles, TrendingUp, Wallet, Receipt, BarChart3, Mic, MicOff,
@@ -17,7 +18,6 @@ import { formatSAR } from '@/lib/format';
 import { fetchDashboardTotals, fetchAllTransactions, fetchJobs, fetchExpenses, type DashboardTotals, type Job, type Expense } from '@/lib/transactions';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
 
-const DRIVER_KEY = 'crane_drivers_v1';
 const EXPENSE_KEY = 'crane_accounting_driver_equipment_expenses_v1';
 const DOCUMENTS_KEY = 'crane_accounting_equipment_documents_v1';
 const WORK_INVOICE_KEY = 'baakr-work-invoice-v3';
@@ -272,7 +272,7 @@ export function AIAssistantPage(){
   if(results[4].status==='fulfilled')setFleet(results[4].value);
   setCloudReady(results[2].status==='fulfilled'&&results[3].status==='fulfilled');
   setReadError(results.some(r=>r.status==='rejected')?'تعذّر جلب بعض سجلات الأعمال من قاعدة البيانات. تأكد من الاتصال عند طلب التقارير السحابية.':'');
-  setDrivers(readArray<Driver>(DRIVER_KEY));setExpenses(readArray<ExpenseRecord>(EXPENSE_KEY));if(USE_EQUIPMENT_DOCUMENT_IDB){
+  try{setDrivers(await readActiveDrivers<Driver>());}catch(e){setDrivers([]);setReadError('تعذر قراءة بيانات السائقين: '+String(e));}setExpenses(readArray<ExpenseRecord>(EXPENSE_KEY));if(USE_EQUIPMENT_DOCUMENT_IDB){
     try{setEquipmentDocs((await createEquipmentDocumentStore().load()).rows as unknown as EquipmentFile[]);}
     catch(e){console.error('تعذر قراءة مستندات المعدات',e);}
   }else{setEquipmentDocs(readArray<EquipmentFile>(DOCUMENTS_KEY));}
@@ -651,7 +651,7 @@ export function AIAssistantPage(){
   const d=action.draft;if(!window.confirm(`تأكيد تسجيل سلفة؟\nالسائق: ${d.driverName}\nالمبلغ: ${sar(d.amount)}\nتاريخ العملية: ${displayDate(d.date)}`))return;
   setBusy(true);
   try{
-   const latestDrivers=readArray<Driver>(DRIVER_KEY);const actual=latestDrivers.find(x=>String(x.id)===String(d.driverId));if(!actual){alert('هذا السائق لم يعد موجوداً. لم تُحفظ العملية.');return}
+   const latestDrivers=await readActiveDrivers<Driver>();const actual=latestDrivers.find(x=>String(x.id)===String(d.driverId));if(!actual){alert('هذا السائق لم يعد موجوداً. لم تُحفظ العملية.');return}
    const list=readArray<ExpenseRecord>(EXPENSE_KEY);if(list.some(x=>String(x.notes||'').includes(d.requestId))){alert('هذه العملية سبق تسجيلها. لن نسجلها مرتين.');return}const stamp=new Date().toISOString();const id=Math.max(Date.now(),...list.map(x=>Number(x.id)||0))+1;
    const record:ExpenseRecord={id,date:d.date,driverId:String(actual.id),driverName:actual.name,equipmentId:'',equipmentName:d.equipmentName||actual.equipment||'',category:'سلفة / سحب',amount:d.amount,location:'',notes:`${d.note} | ${d.requestId}`,affectsDriverBalance:true,createdAt:stamp,updatedAt:stamp};
    localStorage.setItem(EXPENSE_KEY,JSON.stringify([...list,record]));
