@@ -2,7 +2,8 @@ import { useEffect,useRef,useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Directory,Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { catalog,assertCurrent,removeAttachment,attachmentBlob,type Attachment,type Catalog } from '../lib/legacyAttachmentCatalog';
+import { attachmentBlob,type Attachment } from '../lib/legacyAttachmentCatalog';
+import { readActiveAttachmentCatalog,assertActiveAttachment,removeActiveAttachment,type ActiveAttachmentCatalog } from '../lib/activeAttachmentCatalog';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 const btn={padding:10,border:'1px solid #b99a60',borderRadius:10,color:'#fff',background:'#143550',fontFamily:'inherit',fontWeight:700 as const};
@@ -16,7 +17,7 @@ function safeName(a:Attachment){
  return stem+'.'+extension;
 }
 export default function LegacyAttachmentManager(){
- const [snap,setSnap]=useState<Catalog>(()=>({items:[],sources:{},errors:[]}));
+ const [snap,setSnap]=useState<ActiveAttachmentCatalog>(()=>({items:[],sources:{},errors:[]}));
  const [expanded,setExpanded]=useState(false);
  const [busy,setBusy]=useState(false);
  const lock=useRef(false);
@@ -28,8 +29,8 @@ export default function LegacyAttachmentManager(){
  const [pages,setPages]=useState(0);
  const [pdfError,setPdfError]=useState('');
  const canvas=useRef<HTMLCanvasElement>(null);
- function refresh(){setSnap(catalog());setPreview(null);}
- useEffect(()=>{if(expanded)refresh();},[expanded]);
+ async function refresh(){setSnap(await readActiveAttachmentCatalog());setPreview(null);}
+ useEffect(()=>{if(expanded)void act(refresh);},[expanded]);
  useEffect(()=>()=>{if(preview?.url)URL.revokeObjectURL(preview.url);},[preview?.url]);
  useEffect(()=>{
    if(preview?.item.mime!=='application/pdf'||!preview.url)return;
@@ -53,12 +54,12 @@ export default function LegacyAttachmentManager(){
    try{await fn();}catch(e){setMessage('تعذر إكمال العملية: '+(e instanceof Error?e.message:String(e)));}finally{lock.current=false;setBusy(false);}
  }
  function open(a:Attachment){void act(async()=>{
-   assertCurrent(a,snap);setPage(1);setPages(0);setPdfError('');
+   await assertActiveAttachment(a,snap);setPage(1);setPages(0);setPdfError('');
    if(!image.test(a.mime)&&a.mime!=='application/pdf'){setPreview(null);setMessage('لا توجد معاينة داخلية لهذا النوع؛ يمكنك مشاركته.');return;}
    setPreview({item:a,url:URL.createObjectURL(attachmentBlob(a))});
  });}
  function share(a:Attachment){void act(async()=>{
-   assertCurrent(a,snap);
+   await assertActiveAttachment(a,snap);
    if(!Capacitor.isNativePlatform())throw new Error('المشاركة متاحة في تطبيق Android');
    const f=await Filesystem.writeFile({directory:Directory.Cache,path:ROOT+'/'+crypto.randomUUID()+'/'+safeName(a),data:await base64(attachmentBlob(a)),recursive:true});
    await Share.share({title:a.name,files:[f.uri],dialogTitle:'مشاركة المرفق'});
@@ -66,15 +67,15 @@ export default function LegacyAttachmentManager(){
  });}
  function remove(a:Attachment){
    if(!window.confirm('حذف المرفق فقط: '+a.label+' — '+a.owner+'؟ سيبقى السجل المالي وبياناته. تأكد من حفظ نسخة خارجية إن احتجتها. الحذف نهائي.'))return;
-   void act(async()=>{const bytes=removeAttachment(a,snap);refresh();setMessage('تم حذف المرفق وحده ('+fmt(bytes)+' من محتوى الملف). لا يمثل هذا قياسًا للمساحة الحرة على الجهاز.');});
+   void act(async()=>{const bytes=await removeActiveAttachment(a,snap);await refresh();setMessage('تم حذف المرفق وحده ('+fmt(bytes)+' من محتوى الملف). لا يمثل هذا قياسًا للمساحة الحرة على الجهاز.');});
  }
  const shown=snap.items.filter(a=>(filter==='all'||a.kind===filter)&&[a.owner,a.label,a.name].join(' ').toLowerCase().includes(query.toLowerCase()));
  return <section dir="rtl" style={{background:'#0d253b',border:'1px solid #b99a60',borderRadius:16,padding:14,margin:'14px 0',color:'#fff'}}>
    <button type="button" disabled={busy} onClick={()=>setExpanded(x=>!x)} style={{...btn,width:'100%',textAlign:'right',fontSize:17,color:'#efd49a'}}>مرفقات السائقين والمعدات {expanded?'▴':'▾'}</button>
-   <p style={{fontSize:13,lineHeight:1.8}}>تظهر الصور والمستندات الموجودة في سجلات هذه النسخة فقط. لا يصل هذا الاختبار إلى تطبيقك الأساسي، ولا ينقل البيانات إلى التخزين الجديد. حذف المرفق لا يحذف السائق أو المعدة، لكنه يزيل الملف من سجله الحالي.</p>
+   <p style={{fontSize:13,lineHeight:1.8}}>تظهر الصور والمستندات الموجودة في سجلات هذه النسخة فقط. لا يصل هذا الاختبار إلى تطبيقك الأساسي، ويقرأ المرفقات من مصدر التخزين المعتمد. حذف المرفق لا يحذف السائق أو المعدة، لكنه يزيل الملف من سجله الحالي.</p>
    {expanded&&<>
      <p>{snap.items.length} مرفق — {fmt(snap.items.reduce((n,a)=>n+a.size,0))}</p>
-     <button type="button" disabled={busy} onClick={refresh} style={btn}>فحص وتحديث القائمة</button>
+     <button type="button" disabled={busy} onClick={()=>void act(refresh)} style={btn}>فحص وتحديث القائمة</button>
      <div style={{display:'grid',gap:8,marginTop:10}}>
        <input style={btn} placeholder="بحث بالاسم أو نوع المستند" value={query} onChange={e=>setQuery(e.target.value)}/>
        <select style={btn} value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">جميع المرفقات</option><option value="driver">صور السائقين</option><option value="document">مستندات المعدات</option></select>
