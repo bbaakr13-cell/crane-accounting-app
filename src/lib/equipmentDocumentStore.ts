@@ -1,0 +1,95 @@
+// Dedicated equipment-document database. Old localStorage remains untouched.
+// This module is not made authoritative until all readers and restore paths are wired.
+export const DOCUMENTS_KEY='crane_accounting_equipment_documents_v1';
+const DB_NAME='bakr_equipment_documents_idb_v1';
+type Row=Record<string,unknown>;
+type State={revision:number;rows:Row[]};
+export function validateDocumentRows(value:unknown):Row[]{
+  if(!Array.isArray(value))throw new Error('صيغة مستندات المعدات غير صالحة');
+  const ids=new Set<string>();
+  for(const row of value){
+    if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||!row.id.trim()||ids.has(row.id))throw new Error('معرّف معدة مفقود أو مكرر؛ لم يتم نقل البيانات');
+    ids.add(row.id);
+  }
+  return value as Row[];
+}
+function openDb(name=DB_NAME):Promise<IDBDatabase>{
+  return new Promise((resolve,reject)=>{
+    const r=indexedDB.open(name,1);
+    r.onupgradeneeded=()=>{
+      r.result.createObjectStore('documents');
+      r.result.createObjectStore('meta');
+    };
+    r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();resolve(r.result);};
+    r.onerror=()=>reject(r.error);
+    r.onblocked=()=>reject(new Error('قاعدة المستندات مشغولة'));
+  });
+}
+function request<T>(r:IDBRequest<T>):Promise<T>{
+  return new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+}
+function finished(tx:IDBTransaction){
+  const p=new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||new Error('لم يكتمل حفظ المستندات'));tx.onerror=()=>reject(tx.error||new Error('تعذر حفظ المستندات'));});
+  // Avoid unhandled rejection if a request fails before the caller awaits completion.
+  void p.catch(()=>{});
+  return p;
+}
+function validateMeta(meta:any){
+  if(!meta||!Number.isSafeInteger(meta.revision)||meta.revision<1||!Array.isArray(meta.order)||meta.order.some((k:unknown)=>typeof k!=='string')||new Set(meta.order).size!==meta.order.length)throw new Error('فهرس المستندات غير صالح');
+  return meta as {revision:number;order:string[]};
+}
+async function readState(tx:IDBTransaction):Promise<State|null>{
+  const meta=await request(tx.objectStore('meta').get('state'));
+  if(meta===undefined)return null;
+  const m=validateMeta(meta);
+  const store=tx.objectStore('documents');
+  const values=await Promise.all(m.order.map(id=>request(store.get(id))));
+  const rows=validateDocumentRows(values);
+  if(rows.some((r,i)=>r.id!==m.order[i]))throw new Error('عدم تطابق فهرس المستندات');
+  return {revision:m.revision,rows};
+}
+export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'getItem'>=localStorage){
+  async function load():Promise<State>{
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction(['documents','meta'],'readwrite');
+      const done=finished(tx);
+      try{
+        const current=await readState(tx);
+        if(current){await done;return current;}
+        const original=storage.getItem(DOCUMENTS_KEY);
+        const rows=validateDocumentRows(original===null?[]:JSON.parse(original));
+        const store=tx.objectStore('documents');
+        for(const row of rows)store.put(row,row.id as string);
+        tx.objectStore('meta').put({revision:1,order:rows.map(r=>r.id)},'state');
+        const checked=await readState(tx);
+        if(!checked||JSON.stringify(checked.rows)!==JSON.stringify(rows))throw new Error('لم تتطابق نسخة المستندات');
+        await done;return checked;
+      }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+    }finally{db.close();}
+  }
+  async function save(rows:Row[],expectedRevision:number):Promise<State>{
+    // Capture caller-owned data before starting any async work.
+    const next=validateDocumentRows(structuredClone(rows));
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction(['documents','meta'],'readwrite');
+      const done=finished(tx);
+      try{
+        const old=await readState(tx);
+        if(!old||old.revision!==expectedRevision)throw new Error('تغيرت المستندات؛ أعد تحميل القائمة قبل الحفظ');
+        if(old.revision>=Number.MAX_SAFE_INTEGER)throw new Error('تعذر تحديث إصدار المستندات');
+        const store=tx.objectStore('documents');
+        const before=new Map(old.rows.map(r=>[r.id,JSON.stringify(r)]));
+        const ids=new Set(next.map(r=>r.id));
+        for(const row of old.rows)if(!ids.has(row.id))store.delete(row.id as string);
+        for(const row of next)if(before.get(row.id)!==JSON.stringify(row))store.put(row,row.id as string);
+        tx.objectStore('meta').put({revision:old.revision+1,order:next.map(r=>r.id)},'state');
+        const checked=await readState(tx);
+        if(!checked||JSON.stringify(checked.rows)!==JSON.stringify(next))throw new Error('لم تتطابق المستندات بعد الحفظ');
+        await done;return checked;
+      }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+    }finally{db.close();}
+  }
+  return {load,save};
+}
