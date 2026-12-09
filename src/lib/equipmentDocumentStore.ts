@@ -218,9 +218,8 @@ export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'
   return {load,save,removeToTrash,listTrash,restoreTrash,deleteTrash,snapshot};
 }
 
-// Keep the legacy backend authoritative until every reader and restore path
-// has been integrated. A single switch controls all consumers.
-export const USE_EQUIPMENT_DOCUMENT_IDB: boolean = false;
+// Opt in only in the isolated Android test build. Production remains legacy.
+export const USE_EQUIPMENT_DOCUMENT_IDB: boolean = import.meta.env?.VITE_BAKR_DOCUMENT_TEST === '1';
 export async function readEquipmentDocumentsForBackup():Promise<string|null>{
   if(!USE_EQUIPMENT_DOCUMENT_IDB)return localStorage.getItem(DOCUMENTS_KEY);
   return JSON.stringify((await createEquipmentDocumentStore().load()).rows);
