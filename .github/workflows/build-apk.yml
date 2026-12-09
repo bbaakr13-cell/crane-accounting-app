@@ -300,6 +300,7 @@ jobs:
               assert b'STORAGE-MANAGER-V2' in bundle and b'BAKR FILES TEST' in bundle, 'Current entry script missing file test UI'
               assert b'/storage-manager' in bundle, 'Current entry script missing route'
               assert 'مختبر نقل بيانات السائقين'.encode() in bundle, 'Driver migration lab missing from entry script'
+              assert 'مختبر الملفات كبيرة الحجم'.encode() in bundle, 'Large file lab missing from entry script'
               assert any(b'STORAGE-MANAGER-V2' in z.read(n) for n in files), 'Storage manager build marker missing from APK'
               assert any(b'/storage-manager' in z.read(n) for n in files), 'Storage manager route missing from APK'
           print('Verified storage manager marker and route in packaged APK')
