@@ -1,5 +1,5 @@
+import { BakrBottomNav } from './BakrBottomNav';
 import { ReactNode, useState } from 'react';
-import { QuickControlPanel } from '@/components/layout/QuickControlPanel';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -36,7 +36,7 @@ export function AppLayout({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [quickOpen, setQuickOpen] = useState(false);
+  
 
   const menuItems = [
     {
@@ -63,11 +63,6 @@ export function AppLayout({
       label: 'الحساب الشهري',
       icon: CalendarClock,
       path: '/monthly',
-    },
-    {
-      label: 'التأجير الشهري',
-      icon: CalendarClock,
-      path: '/monthly-rental',
     },
     {
       label: 'السواقين والمشغلين',
@@ -117,15 +112,9 @@ export function AppLayout({
       return location.pathname === '/';
     }
 
-    return location.pathname.startsWith(path);
+    return (location.pathname===path||location.pathname.startsWith(path+'/'));
   };
 
-  const bottomItemClass = (path: string) =>
-    `flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
-      isActive(path)
-        ? 'text-amber-400'
-        : 'text-slate-500'
-    }`;
 
   return (
     <div
@@ -321,7 +310,7 @@ export function AppLayout({
             : 'px-4 pt-4 pb-8'
         }
       >
-        <div className="w-full max-w-lg mx-auto">
+        <div className="w-full max-w-3xl mx-auto">
           {children}
         </div>
       </main>
@@ -601,149 +590,12 @@ export function AppLayout({
         </div>
       )}
 
-      {quickOpen && (
-        <QuickControlPanel
-          onClose={() => setQuickOpen(false)}
-          onNavigate={(path) => {setQuickOpen(false); navigate(path);}}
-        />
-      )}
 
       {/* =========================
           شريط التنقل السفلي
       ========================== */}
 
-      {showBottomNav && (
-        <nav
-          className="fixed bottom-0 left-0 right-0 z-50"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(8,18,33,0.97), rgba(5,12,23,0.995))',
-            borderTop:
-              '1px solid rgba(255,255,255,0.075)',
-            boxShadow:
-              '0 -10px 35px rgba(0,0,0,0.32)',
-            paddingBottom:
-              'env(safe-area-inset-bottom, 0px)',
-          }}
-        >
-          <div className="max-w-lg mx-auto h-[78px] px-3 grid grid-cols-5 items-center">
-
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              className={bottomItemClass('/')}
-            >
-              <Home
-                className="w-[21px] h-[21px]"
-                strokeWidth={
-                  isActive('/') ? 2.5 : 2
-                }
-              />
-
-              <span className="text-[10px] font-semibold">
-                الرئيسية
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                navigate('/transactions')
-              }
-              className={bottomItemClass(
-                '/transactions'
-              )}
-            >
-              <Receipt
-                className="w-[21px] h-[21px]"
-                strokeWidth={
-                  isActive('/transactions')
-                    ? 2.5
-                    : 2
-                }
-              />
-
-              <span className="text-[10px] font-semibold">
-                الحركات
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQuickOpen(true)}
-              className="relative flex flex-col items-center justify-center"
-            >
-              <div
-                className="absolute -top-[40px] w-[62px] h-[62px] rounded-[22px] flex items-center justify-center active:scale-95 transition-transform"
-                style={{
-                  background:
-                    'linear-gradient(145deg, #fbbf24 0%, #f59e0b 50%, #f97316 100%)',
-                  border:
-                    '5px solid #07101f',
-                  boxShadow:
-                    '0 10px 28px rgba(245,158,11,0.30)',
-                }}
-              >
-                <Plus
-                  className="w-7 h-7 text-slate-950"
-                  strokeWidth={2.4}
-                />
-              </div>
-
-              <span className="text-[10px] font-bold text-amber-400 mt-8">
-                إضافة
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                navigate('/customers')
-              }
-              className={bottomItemClass(
-                '/customers'
-              )}
-            >
-              <Users
-                className="w-[21px] h-[21px]"
-                strokeWidth={
-                  isActive('/customers')
-                    ? 2.5
-                    : 2
-                }
-              />
-
-              <span className="text-[10px] font-semibold">
-                العملاء
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                navigate('/reports')
-              }
-              className={bottomItemClass(
-                '/reports'
-              )}
-            >
-              <FileBarChart
-                className="w-[21px] h-[21px]"
-                strokeWidth={
-                  isActive('/reports')
-                    ? 2.5
-                    : 2
-                }
-              />
-
-              <span className="text-[10px] font-semibold">
-                التقارير
-              </span>
-            </button>
-
-          </div>
-        </nav>
-      )}
+      {showBottomNav && <BakrBottomNav/>}
 
     </div>
   );
