@@ -282,7 +282,18 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          set -o pipefail
+          # Retry only transient Maven rate-limit failures, with increasing backoff.
+          for attempt in 1 2 3; do
+            if ./gradlew assembleDebug 2>&1 | tee "$RUNNER_TEMP/bakr-gradle-build.log"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eiq 'status code 429|429 Too Many Requests' "$RUNNER_TEMP/bakr-gradle-build.log"; then
+              exit 1
+            fi
+            echo "Maven rate limit; retry after backoff."
+            sleep "$((attempt * 60))"
+          done
           APK=app/build/outputs/apk/debug/app-debug.apk
           AAPT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt"
           "$AAPT" dump badging "$APK" > apk-badging.txt
