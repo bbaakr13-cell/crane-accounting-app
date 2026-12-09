@@ -105,6 +105,8 @@ jobs:
           node --experimental-strip-types legacy-attachment-smoke.mjs
           cp "$GITHUB_WORKSPACE/src/lib/vaultBackup.ts" "$GITHUB_WORKSPACE/src/lib/vaultBackupFormat.ts" "$GITHUB_WORKSPACE/tests/vault-backup-smoke.mjs" .
           node --experimental-strip-types vault-backup-smoke.mjs
+          cp "$GITHUB_WORKSPACE/src/lib/equipmentDocumentStore.ts" "$GITHUB_WORKSPACE/tests/equipment-document-smoke.mjs" .
+          node --experimental-strip-types equipment-document-smoke.mjs
 
       - name: Install local PDF preview library
         working-directory: ${{ steps.project.outputs.dir }}
