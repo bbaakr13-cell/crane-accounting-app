@@ -1,3 +1,4 @@
+import { useDriverRecords } from '@/lib/useDriverRecords';
 import React, {
   useEffect,
   useMemo,
@@ -73,9 +74,6 @@ function normalizeContactNumber(input: string) {
   return number.startsWith('00') ? `+${number.slice(2)}` : number;
 }
 
-const STORAGE_KEY =
-  'crane_drivers_v1';
-
 const EXPENSE_STORAGE_KEY =
   'crane_accounting_driver_equipment_expenses_v1';
 
@@ -117,23 +115,7 @@ function safeText(text: unknown) {
 }
 
 export function DriversPage() {
-  const [
-    drivers,
-    setDrivers,
-  ] = useState<Driver[]>(() => {
-    try {
-      const saved =
-        localStorage.getItem(
-          STORAGE_KEY
-        );
-
-      return saved
-        ? JSON.parse(saved)
-        : [];
-    } catch {
-      return [];
-    }
-  });
+  const {rows:drivers,update:setDrivers,ready:driversReady,pending:driversPending,error:driversError}=useDriverRecords<Driver>();
 
   const [
     expenseRecords,
@@ -228,6 +210,7 @@ export function DriversPage() {
     setAbsenceDeduction(''); setSettlementNote('');
   }
   function confirmSettlement(driver: Driver) {
+    if(driversPending||driversError){alert('تأكد من اكتمال حفظ بيانات السائق قبل التصفية');return;}
     const balanceBefore = getRemaining(driver);
     const deduction = safeMoney(absenceDeduction);
     const paid = safeMoney(paidNow);
@@ -292,19 +275,7 @@ export function DriversPage() {
      حفظ السائقين
   ========================= */
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(drivers)
-      );
-    } catch (error) {
-      console.error(
-        'تعذر حفظ السائقين:',
-        error
-      );
-    }
-  }, [drivers]);
+
 
   /* =========================
      قراءة مصاريف السواقين
@@ -672,12 +643,7 @@ export function DriversPage() {
         equipmentImage || '',
     };
 
-    setDrivers(
-      (old) => [
-        driver,
-        ...old,
-      ]
-    );
+    if(!setDrivers((old)=>[driver,...old]))return;
 
     setName('');
     setPhone('');
@@ -1401,9 +1367,11 @@ export function DriversPage() {
   const monthSettlements = settlements.filter(s => s.period === period);
   const visibleDrivers = drivers.filter(d => [d.name, d.equipment, d.phone].some(v => String(v || '').toLowerCase().includes(driverSearch.trim().toLowerCase())));
 
+  if(!driversReady)return <div dir="rtl" style={{minHeight:'100vh',background:'#071320',color:'#f8fafc',padding:24}}><h2>حسابات السائقين</h2><p role={driversError?'alert':'status'}>{driversError||'جاري تحميل بيانات السائقين…'}</p><button style={button} onClick={()=>window.history.back()}>رجوع</button></div>;
   return (
     <div dir="rtl" style={{minHeight:'100vh',background:'linear-gradient(180deg,#071320,#020915)',color:'#f8fafc',padding:'18px 13px 100px',fontFamily:'Tahoma,Arial,sans-serif'}}>
       <div style={{maxWidth:980,margin:'0 auto'}}>
+        {driversError?<p role="alert" style={{...panel,color:'#fda4af'}}>{driversError}</p>:driversPending>0?<p role="status" style={{color:'#e9c777'}}>جاري حفظ تعديلات السائقين…</p>:null}
         <header style={{...panel,marginBottom:14,background:'linear-gradient(125deg,#163859,#071827)',border:'1px solid #a98449',padding:'19px 17px'}}>
           <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12}}>
             <div>
