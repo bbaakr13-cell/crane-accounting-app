@@ -1,3 +1,5 @@
+import { exportVaultBackup, inspectVaultFile, restoreVaultBackup } from '../lib/vaultBackup';
+import type { VaultBackup } from '../lib/vaultBackupFormat';
 import LegacyAttachmentManager from '../components/LegacyAttachmentManager';
 import LargeFileLab from '../components/LargeFileLab';
 import DriverMigrationLab from '../components/DriverMigrationLab';
@@ -51,6 +53,9 @@ async function readBlob(item:Item){
 export default function StorageManagerPage(){
   const nav=useNavigate();
   const input=useRef<HTMLInputElement>(null);
+  const backupInput=useRef<HTMLInputElement>(null);
+  const [pendingBackup,setPendingBackup]=useState<VaultBackup|null>(null);
+  const [backupStatus,setBackupStatus]=useState('');
   const canvas=useRef<HTMLCanvasElement>(null);
   const busyRef=useRef(false);
   const [busy,setBusy]=useState(false);
@@ -128,6 +133,22 @@ export default function StorageManagerPage(){
     <p style={{fontSize:12,color:'#e3c98f'}}>BAKR FILES TEST — Build {import.meta.env.VITE_BAKR_TEST_BUILD || 'dev'}</p>
     <h1 style={{color:'#f0cf87',fontSize:25,margin:'20px 0 8px'}}>إدارة مساحة التخزين</h1>
     <p style={{fontSize:13,lineHeight:1.8}}>خزانة الملفات الخاصة بالتطبيق التجريبي. أضف ملفات من جهازك، عاينها، شاركها أو احذفها بنفسك. لا تتضمن حساباتك أو ملفات تطبيقك الأساسي أو النسخ الاحتياطية القديمة. لا يوجد حذف تلقائي هنا.</p>
+    <section style={card}>
+      <h2 style={{color:'#f0cf87',fontSize:18}}>نسخ احتياطي لخزانة الملفات</h2>
+      <p style={{fontSize:13,lineHeight:1.8}}>نسخة مستقلة للصور والملفات الموجودة في الخزانة فقط (حتى 30 MiB). لا تشمل الحسابات أو المختبرات. الملف غير مشفر؛ احفظه في حساب Google Drive الخاص بك ولا تشاركه مع الآخرين.</p>
+      <div style={{display:'grid',gap:8}}>
+        <button type="button" disabled={busy||!items.length} style={btn} onClick={()=>void act(async()=>{setBackupStatus('جارٍ تجهيز النسخة والتحقق...');try{const result=await exportVaultBackup();setBackupStatus('تم تجهيز '+result.count+' ملف ('+sizeText(result.total)+'). اختر Google Drive وتأكد من ظهور النسخة هناك.');}catch(e){setBackupStatus('فشل تصدير النسخة: '+String(e));}})}>حفظ نسخة الخزانة ومشاركتها</button>
+        <input hidden ref={backupInput} type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.currentTarget.value='';if(!file)return;void act(async()=>{setPendingBackup(null);setBackupStatus('جارٍ فحص النسخة...');try{const verified=await inspectVaultFile(file);setPendingBackup(verified);setBackupStatus('نجح التحقق من جميع الملفات. لم تبدأ الاستعادة بعد.');}catch(e){setBackupStatus('تم رفض النسخة: '+String(e));}});}}/>
+        <button type="button" disabled={busy} style={btn} onClick={()=>backupInput.current?.click()}>اختيار وفحص نسخة محفوظة</button>
+        {pendingBackup&&<div style={{border:'1px solid #8d7952',borderRadius:10,padding:10}}>
+          <p>{pendingBackup.files.length} ملف — {sizeText(pendingBackup.files.reduce((n,f)=>n+f.size,0))}</p>
+          <p style={{fontSize:12}}>الاستعادة تضيف الملفات فقط، وتتجاوز الملفات المتطابقة بالمفتاح والمحتوى، ولا تستبدل الملفات الموجودة.</p>
+          <button type="button" disabled={busy} style={{...btn,background:'#385f40'}} onClick={()=>{if(!window.confirm('استعادة ملفات هذه النسخة دون استبدال الملفات الحالية؟'))return;void act(async()=>{setBackupStatus('جارٍ الاستعادة والتحقق...');try{const result=await restoreVaultBackup(pendingBackup);setPendingBackup(null);setBackupStatus('تمت الاستعادة: '+result.added+' ملف مضاف، '+result.skipped+' متطابق تم تجاوزه، '+result.renamed+' تعارض محفوظ باسم مستقل.');}catch(e){setBackupStatus('تعذرت الاستعادة: '+String(e));}finally{await refresh();}});}}>استعادة الملفات بعد التحقق</button>{' '}
+          <button type="button" disabled={busy} style={btn} onClick={()=>{setPendingBackup(null);setBackupStatus('تم إلغاء الاستعادة.');}}>إلغاء</button>
+        </div>}
+      </div>
+      {backupStatus&&<p role="status" style={{fontSize:13,color:'#f0cf87',lineHeight:1.8,overflowWrap:'anywhere'}}>{backupStatus}</p>}
+    </section>
     <LegacyAttachmentManager />
     <LargeFileLab />
     <DriverMigrationLab />
