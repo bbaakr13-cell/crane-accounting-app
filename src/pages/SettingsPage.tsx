@@ -1143,6 +1143,11 @@ export function SettingsPage() {
           }
         />
 
+        <button type="button" onClick={() => nav('/storage-manager')} className="w-full rounded-xl border border-white/10 p-4 mb-4 text-right text-white bg-ink-850/80">
+          <span className="block font-bold">إدارة مساحة التخزين</span>
+          <span className="block text-xs opacity-80 mt-1">معاينة ومشاركة وحذف ملفات الخزانة يدويًا</span>
+        </button>
+
         {/* اختصارات الإعدادات */}
         <div className="grid grid-cols-2 gap-2.5 mb-4">
           <QuickSettingCard
