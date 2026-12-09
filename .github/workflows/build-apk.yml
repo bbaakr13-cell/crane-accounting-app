@@ -107,6 +107,8 @@ jobs:
           node --experimental-strip-types vault-backup-smoke.mjs
           cp "$GITHUB_WORKSPACE/src/lib/equipmentDocumentStore.ts" "$GITHUB_WORKSPACE/tests/equipment-document-smoke.mjs" .
           node --experimental-strip-types equipment-document-smoke.mjs
+          cp "$GITHUB_WORKSPACE/src/lib/driverStore.ts" "$GITHUB_WORKSPACE/tests/driver-live-smoke.mjs" .
+          node --experimental-strip-types driver-live-smoke.mjs
 
       - name: Install local PDF preview library
         working-directory: ${{ steps.project.outputs.dir }}
@@ -117,6 +119,7 @@ jobs:
         env:
           VITE_BAKR_FILES_TEST: "1"
           VITE_BAKR_DOCUMENT_TEST: "1"
+          VITE_BAKR_DRIVER_TEST: "1"
           VITE_BAKR_TEST_BUILD: ${{ github.run_number }}
           VITE_RECOVERY_SUPABASE_URL: http://127.0.0.1:9
           VITE_RECOVERY_SUPABASE_KEY: storage-test-only
