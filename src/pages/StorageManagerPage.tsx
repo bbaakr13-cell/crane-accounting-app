@@ -121,7 +121,8 @@ export default function StorageManagerPage(){
   const shown=items.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>sort==='size'?b.size-a.size:b.date-a.date);
   const total=items.reduce((s,x)=>s+x.size,0);
   return <main dir="rtl" style={{padding:'24px 14px 100px',maxWidth:700,margin:'auto',color:'#fff',background:'#071727',minHeight:'100vh',fontFamily:'inherit'}}>
-    <button type="button" style={btn} onClick={()=>nav('/settings')}>رجوع للإعدادات</button>
+    <button type="button" style={btn} onClick={()=>nav('/settings')}>رجوع للإعدادات</button>{' '}<button type="button" style={btn} onClick={()=>nav('/')}>الرئيسية</button>
+    <p style={{fontSize:12,color:'#e3c98f'}}>BAKR FILES TEST — Build {import.meta.env.VITE_BAKR_TEST_BUILD || 'dev'}</p>
     <h1 style={{color:'#f0cf87',fontSize:25,margin:'20px 0 8px'}}>إدارة مساحة التخزين</h1>
     <p style={{fontSize:13,lineHeight:1.8}}>خزانة الملفات الخاصة بالتطبيق التجريبي. أضف ملفات من جهازك، عاينها، شاركها أو احذفها بنفسك. لا تتضمن حساباتك أو ملفات تطبيقك الأساسي أو النسخ الاحتياطية القديمة. لا يوجد حذف تلقائي هنا.</p>
     <section style={card}><strong style={{fontSize:25,color:'#f0cf87'}}>{sizeText(total)}</strong><p>{items.length} ملف محفوظ في الخزانة</p>
