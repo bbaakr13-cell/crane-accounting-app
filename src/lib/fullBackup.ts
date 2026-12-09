@@ -1,3 +1,4 @@
+import { DOCUMENTS_KEY, USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore, readEquipmentDocumentsForBackup, validateDocumentRows } from './equipmentDocumentStore';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -31,7 +32,7 @@ function dataSnapshot() {
   const data: Record<string,string> = Object.create(null);
   for (let i=0;i<localStorage.length;i++) {
     const key = localStorage.key(i);
-    if (key && key !== DB_SNAPSHOT_KEY && exportable(key)) {
+    if (key && key !== DB_SNAPSHOT_KEY && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
       const value=localStorage.getItem(key);
       if (value !== null) data[key]=value;
     }
@@ -48,6 +49,10 @@ function checksum(data: Record<string,string>) {
 export async function makeFullBackup(): Promise<FullBackup> {
   const db = await readOfflineDatabaseForBackup();
   const local = dataSnapshot();
+  if (USE_EQUIPMENT_DOCUMENT_IDB) {
+    const documents = await readEquipmentDocumentsForBackup();
+    if (documents !== null) local[DOCUMENTS_KEY] = documents;
+  }
   // Old migrated data can be stale. Keep it in localStorage, but export the
   // actual current database separately, with no stale duplicate in the report.
   const data = Object.fromEntries(Object.entries({ ...local, [DB_SNAPSHOT_KEY]: JSON.stringify(db) }).sort(([a],[b]) => a.localeCompare(b)));
@@ -102,7 +107,11 @@ export async function restoreFullBackup(backup:FullBackup) {
     throw new Error('هذه نسخة قديمة لا تشمل قاعدة الحسابات الحالية. احتفظ بها؛ الاستعادة الشاملة منها غير آمنة.');
   }
   const database = validateOfflineDatabase(JSON.parse(verified.data[DB_SNAPSHOT_KEY]));
+  const documentStore = USE_EQUIPMENT_DOCUMENT_IDB ? createEquipmentDocumentStore() : null;
+  const previousDocuments = documentStore ? await documentStore.load() : null;
+  const nextDocuments = documentStore ? validateDocumentRows(JSON.parse(verified.data[DOCUMENTS_KEY] ?? '[]')) : null;
   const before = await makeFullBackup();
+  if(previousDocuments && before.data[DOCUMENTS_KEY] !== JSON.stringify(previousDocuments.rows)) throw new Error('تغيرت المستندات أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
   const safeName = `BAKR-PRO-BEFORE-RESTORE-${fileStamp()}-${Date.now()}.json`;
   const safeText = JSON.stringify(before);
   const safeOpts = {path:`BAKR_PRO/${safeName}`,directory:Directory.Data,encoding:Encoding.UTF8};
@@ -110,17 +119,26 @@ export async function restoreFullBackup(backup:FullBackup) {
   const checked = await Filesystem.readFile(safeOpts);
   if (checked.data !== safeText) throw new Error('تعذر التحقق من نسخة الأمان؛ لم تبدأ الاستعادة');
   const existing = dataSnapshot();
-  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY));
+  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
   const replaceLocal = (values:Record<string,string>) => withoutRecycleAutoGuard(() => {
     Object.keys(dataSnapshot()).forEach(key => { if (!Object.prototype.hasOwnProperty.call(values,key)) localStorage.removeItem(key); });
     Object.entries(values).forEach(([key,value])=>localStorage.setItem(key,value));
   });
+  let restoredRevision:number|undefined;
   try {
     replaceLocal(next);
+    if(documentStore && previousDocuments && nextDocuments){
+      const restored=await documentStore.save(nextDocuments,previousDocuments.revision);
+      restoredRevision=restored.revision;
+    }
     await restoreOfflineDatabaseFromBackup(database);
   } catch(error) {
-    try { replaceLocal(existing); }
-    catch(rollbackError) { console.error(rollbackError); throw new Error(`تعذرت الاستعادة والتراجع التلقائي. نسخة الأمان محفوظة: ${safeName}`); }
+    const rollbackFailures:unknown[]=[];
+    try { replaceLocal(existing); } catch(e){rollbackFailures.push(e);}
+    if(documentStore && previousDocuments && restoredRevision!==undefined){
+      try{await documentStore.save(previousDocuments.rows,restoredRevision);}catch(e){rollbackFailures.push(e);}
+    }
+    if(rollbackFailures.length){console.error(rollbackFailures);throw new Error(`تعذرت الاستعادة والتراجع التلقائي. نسخة الأمان محفوظة: ${safeName}`);}
     throw error;
   }
   return true;
