@@ -4,6 +4,19 @@ export const DOCUMENTS_KEY='crane_accounting_equipment_documents_v1';
 const DB_NAME='bakr_equipment_documents_idb_v1';
 type Row=Record<string,unknown>;
 type State={revision:number;rows:Row[]};
+export type EquipmentTrashEntry={
+  id:string;entityType:string;title:string;subtitle:string;sourceStorageKey:string;
+  payload:Row;originalIndex:number;deletedAt:string;
+};
+const TRASH_PREFIX='trash:';
+function checkTrash(value:unknown,key:string):EquipmentTrashEntry{
+  const v=value as EquipmentTrashEntry;
+  if(!v||v.id!==key.slice(TRASH_PREFIX.length)||v.sourceStorageKey!==DOCUMENTS_KEY||
+     !Number.isSafeInteger(v.originalIndex)||v.originalIndex<0||typeof v.deletedAt!=='string')
+    throw new Error('سجل محذوفات المعدات غير صالح');
+  validateDocumentRows([v.payload]);
+  return v;
+}
 export function validateDocumentRows(value:unknown):Row[]{
   if(!Array.isArray(value))throw new Error('صيغة مستندات المعدات غير صالحة');
   const ids=new Set<string>();
@@ -91,7 +104,78 @@ export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'
       }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
     }finally{db.close();}
   }
-  return {load,save};
+  // Archive and remove in one transaction; there is no interval in which both
+  // the original and its recovery copy are missing.
+  async function removeToTrash(id:string,expectedRevision:number){
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction(['documents','meta'],'readwrite'),done=finished(tx);
+      try{
+        const old=await readState(tx);
+        if(!old||old.revision!==expectedRevision||old.revision>=Number.MAX_SAFE_INTEGER)throw new Error('تغيرت المستندات؛ حدّث القائمة');
+        const index=old.rows.findIndex(row=>row.id===id);
+        if(index<0)throw new Error('المعدة غير موجودة');
+        const payload=old.rows[index],meta=tx.objectStore('meta'),entry:EquipmentTrashEntry={
+          id:crypto.randomUUID(),entityType:'المعدات',title:String(payload.name||'معدة محذوفة'),
+          subtitle:String(payload.plateNumber||''),sourceStorageKey:DOCUMENTS_KEY,
+          payload,originalIndex:index,deletedAt:new Date().toISOString()
+        };
+        const key=TRASH_PREFIX+entry.id;
+        meta.add(entry,key);
+        tx.objectStore('documents').delete(id);
+        const rows=old.rows.filter(row=>row.id!==id);
+        meta.put({revision:old.revision+1,order:rows.map(row=>row.id)},'state');
+        const checked=await readState(tx), archived=checkTrash(await request(meta.get(key)),key);
+        if(!checked||JSON.stringify(checked.rows)!==JSON.stringify(rows)||JSON.stringify(archived)!==JSON.stringify(entry))throw new Error('تعذر التحقق من الأرشفة');
+        await done;return {state:checked,entry};
+      }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+    }finally{db.close();}
+  }
+  async function listTrash():Promise<EquipmentTrashEntry[]>{
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction('meta','readonly'),done=finished(tx),meta=tx.objectStore('meta');
+      const keys=(await request(meta.getAllKeys())).filter((k):k is string=>typeof k==='string'&&k.startsWith(TRASH_PREFIX));
+      const entries=await Promise.all(keys.map(async key=>checkTrash(await request(meta.get(key)),key)));
+      await done;return entries.sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt));
+    }finally{db.close();}
+  }
+  async function restoreTrash(trashId:string){
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction(['documents','meta'],'readwrite'),done=finished(tx);
+      try{
+        const meta=tx.objectStore('meta'),key=TRASH_PREFIX+trashId;
+        const raw=await request(meta.get(key));
+        if(raw===undefined)throw new Error('العنصر المحذوف غير موجود');
+        const entry=checkTrash(raw,key),old=await readState(tx);
+        if(!old||old.revision>=Number.MAX_SAFE_INTEGER)throw new Error('تعذر قراءة المستندات');
+        if(old.rows.some(row=>row.id===entry.payload.id))throw new Error('توجد معدة بالمعرف نفسه؛ لم يتم استبدالها أو حذف النسخة المحذوفة');
+        const rows=[...old.rows];rows.splice(Math.min(entry.originalIndex,rows.length),0,entry.payload);
+        tx.objectStore('documents').add(entry.payload,entry.payload.id as string);
+        meta.put({revision:old.revision+1,order:rows.map(row=>row.id)},'state');
+        meta.delete(key);
+        const checked=await readState(tx);
+        if(!checked||JSON.stringify(checked.rows)!==JSON.stringify(rows)||await request(meta.get(key))!==undefined)throw new Error('تعذر التحقق من الاسترجاع');
+        await done;return checked;
+      }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+    }finally{db.close();}
+  }
+  async function deleteTrash(trashId:string){
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction('meta','readwrite'),done=finished(tx),meta=tx.objectStore('meta');
+      const key=TRASH_PREFIX+trashId;
+      try{
+        const raw=await request(meta.get(key));
+        if(raw===undefined)throw new Error('العنصر المحذوف غير موجود');
+        checkTrash(raw,key);meta.delete(key);
+        if(await request(meta.get(key))!==undefined)throw new Error('تعذر التحقق من الحذف');
+        await done;
+      }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
+    }finally{db.close();}
+  }
+  return {load,save,removeToTrash,listTrash,restoreTrash,deleteTrash};
 }
 
 // Keep the legacy backend authoritative until every reader and restore path
