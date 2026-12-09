@@ -1,3 +1,4 @@
+import { readActiveDrivers } from '@/lib/driverStore';
 import BusinessOverview from '../components/BusinessOverview';
 import StorageDeviceTest from '../components/StorageDeviceTest';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -7,7 +8,6 @@ import BakrUltraMenu, { getStoredImage, saveStoredImage, shrinkImage } from '../
 import { Search, SlidersHorizontal, X, Star, LayoutGrid, Home, Users, Truck, Receipt, Wallet, CalendarDays, HardHat, Bot, Plus, FileText, Settings, Archive, EyeOff, Eye, ChevronDown, RotateCcw, ChevronLeft, Menu, ImagePlus, Type, Save } from 'lucide-react';
 
 const SETTINGS_KEY='bakr_pro_simple_home_prefs_v1';
-const DRIVER_KEY='crane_drivers_v1';
 const HERO_KEY='bakr_pro_home_hero_v2';
 const HERO_IMAGE_KEY='bakr_pro_home_custom_image_v2';
 const SCALE_KEY='bakr_pro_tile_scale_v1';
@@ -59,7 +59,7 @@ const normalizeIds=(v:unknown):string[]=>Array.isArray(v)?Array.from(new Set(v.f
 function initialPrefs():Prefs {try{const p=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}');const order=normalizeIds(p.order);return {favorites:Array.isArray(p.favorites)?normalizeIds(p.favorites):defaults,hidden:normalizeIds(p.hidden),order:[...order,...toolIds.filter(x=>!order.includes(x))],large:normalizeIds(p.large)};}catch{return {favorites:defaults,hidden:[],order:toolIds,large:[]};}}
 const orderTools=(items:Tool[],order:string[])=>items.slice().sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?10000+toolIds.indexOf(a.id):ai)-(bi<0?10000+toolIds.indexOf(b.id):bi);});
 type DriverLite={id:string|number;name:string;phone?:string;equipment?:string};
-function readDrivers():DriverLite[]{try{const rows=JSON.parse(localStorage.getItem(DRIVER_KEY)||'[]');return Array.isArray(rows)?rows.filter((x:unknown):x is DriverLite=>Boolean(x&&typeof x==='object'&&'name' in x)):[];}catch{return [];}}
+
 export function SimpleHomePage(){
  const navigate=useNavigate();
  const [prefs,setPrefs]=useState<Prefs>(initialPrefs);
@@ -73,7 +73,7 @@ export function SimpleHomePage(){
  const [showCustomize,setShowCustomize]=useState(false);
  const [activeDrag,setActiveDrag]=useState<string|null>(null);
  const touchDrag=useRef<{id:string;at:number}|null>(null);
- const [drivers,setDrivers]=useState<DriverLite[]>(readDrivers);
+ const [drivers,setDrivers]=useState<DriverLite[]>([]);
  const [drawerOpen,setDrawerOpen]=useState(false);
  const [heroPrefs,setHeroPrefs]=useState<HeroPrefs>(loadHero);
  const [heroImage,setHeroImage]=useState(loadHeroImage);
@@ -87,7 +87,7 @@ export function SimpleHomePage(){
  const touchStart=useRef<number|null>(null);
  useEffect(()=>{try{localStorage.setItem(HERO_KEY,JSON.stringify(heroPrefs));}catch(e){console.warn('Hero preferences',e);}},[heroPrefs]);
  useEffect(()=>{try{localStorage.setItem(SETTINGS_KEY,JSON.stringify(prefs));}catch(e){console.warn('Home preferences',e);}},[prefs]);
- useEffect(()=>{const refresh=()=>setDrivers(readDrivers());window.addEventListener('focus',refresh);window.addEventListener('pageshow',refresh);return()=>{window.removeEventListener('focus',refresh);window.removeEventListener('pageshow',refresh);};},[]);
+ useEffect(()=>{let live=true;let generation=0;const refresh=()=>{const n=++generation;void readActiveDrivers<DriverLite>().then(rows=>{if(live&&n===generation)setDrivers(rows);}).catch(e=>{console.error('Driver search',e);if(live&&n===generation)setDrivers([]);});};refresh();const events=['focus','pageshow','bakr-pro-drivers-updated'];events.forEach(e=>window.addEventListener(e,refresh));return()=>{live=false;events.forEach(e=>window.removeEventListener(e,refresh));};},[]);
  useEffect(()=>{let alive=true;async function load(){const next:Record<string,string>={};for(const id of ['hero',...toolIds]){try{const blob=await getStoredImage(id);if(blob&&alive){const url=URL.createObjectURL(blob);imageUrls.current[id]=url;next[id]=url;}}catch(e){console.warn('Media read',id,e);}}if(alive){setTileImages(next);if(next.hero)setHeroImage(next.hero);}if(!next.hero){const legacy=loadHeroImage();if(legacy.startsWith('data:image/')){try{const blob=await(await fetch(legacy)).blob();await saveStoredImage('hero',blob);if(alive){const url=URL.createObjectURL(blob);imageUrls.current.hero=url;setHeroImage(url);localStorage.removeItem(HERO_IMAGE_KEY);}}catch(e){console.warn('Hero migration',e);}}}}void load();return()=>{alive=false;Object.values(imageUrls.current).forEach(URL.revokeObjectURL);imageUrls.current={};};},[]);
  async function storePhoto(id:string,file?:File){if(!file)return;setImageError('');try{const blob=await shrinkImage(file);await saveStoredImage(id,blob);if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);const url=URL.createObjectURL(blob);imageUrls.current[id]=url;setTileImages(prev=>({...prev,[id]:url}));if(id==='hero')setHeroImage(url);}catch(e){setImageError(e instanceof Error?e.message:'تعذر حفظ الصورة');}}
  async function resetPhoto(id:string){try{await saveStoredImage(id,null);if(imageUrls.current[id])URL.revokeObjectURL(imageUrls.current[id]);delete imageUrls.current[id];setTileImages(prev=>{const next={...prev};delete next[id];return next;});if(id==='hero'){setHeroImage('');try{localStorage.removeItem(HERO_IMAGE_KEY);}catch{}}}catch(e){setImageError('تعذر استعادة الصورة: '+String(e));}}
