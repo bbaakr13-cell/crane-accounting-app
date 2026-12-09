@@ -1,3 +1,4 @@
+import { makeFullBackup, parseFullBackup, restoreFullBackup, type FullBackup } from './fullBackup';
 import {
   Directory,
   Encoding,
@@ -10,26 +11,6 @@ import {
 
 const BACKUP_FOLDER =
   'BAAKR_PRO_BACKUPS';
-
-// All main app data namespaces, including expenses, customers, documents,
-// drivers, monthly ledgers, partner accounts, invoices and withdrawals.
-// Keep authentication, passwords and app lock outside the backups.
-const APP_STORAGE_PREFIXES = [
-  'crane_accounting_',
-  'monthly-ledger-',
-  'monthly-',
-  'bakr_pro_',
-  'baakr-',
-  'baakr_',
-  'professional-crane-invoice-',
-];
-
-const APP_STORAGE_KEYS = [
-  'crane_drivers_v1',
-  'monthly-rentals',
-];
-
-const EXCLUDED_STORAGE = /^(?:baakr_pro_(?:lock_|recovery_|last_backup_at)|bakr_drive_)/i;
 
 const DAILY_DRIVE_MARKER =
   'bakr_drive_daily_uploaded';
@@ -49,6 +30,7 @@ export type BackupFile = {
     | 'BAAKR PRO';
 
   version: 2;
+  fullChecksum?: string;
 
   createdAt: string;
 
@@ -66,77 +48,15 @@ export type SavedBackup = {
    معرفة بيانات التطبيق
 ============================== */
 
-function isAppDataKey(
-  key: string
-): boolean {
-  if (EXCLUDED_STORAGE.test(key)) return false;
-  if (
-    APP_STORAGE_KEYS.includes(key)
-  ) {
-    return true;
-  }
-
-  return APP_STORAGE_PREFIXES.some(
-    (prefix) =>
-      key.startsWith(prefix)
-  );
+function toFullBackup(backup:BackupFile):FullBackup{
+  if(typeof backup.fullChecksum!=='string')throw new Error('هذه نسخة محلية قديمة لا تشمل قاعدة الحسابات الحالية. استخدم نسخة BAKR PRO الشاملة للاستعادة الآمنة.');
+  return parseFullBackup(JSON.stringify({app:'BAKR PRO',format:'bakr-pro-full-v2',createdAt:backup.createdAt,items:Object.keys(backup.data).length,checksum:backup.fullChecksum,data:backup.data}));
 }
-
-/* ==============================
-   جمع بيانات التطبيق
-============================== */
-
-function getAppData():
-  Record<string, string> {
-  const data:
-    Record<string, string> = {};
-
-  for (
-    let i = 0;
-    i < localStorage.length;
-    i++
-  ) {
-    const key =
-      localStorage.key(i);
-
-    if (!key) {
-      continue;
-    }
-
-    if (!isAppDataKey(key)) {
-      continue;
-    }
-
-    const value =
-      localStorage.getItem(key);
-
-    if (value !== null) {
-      data[key] = value;
-    }
-  }
-
-  return data;
-}
-
-/* ==============================
-   إنشاء محتوى النسخة
-============================== */
-
-function makeBackup(
-  type: BackupType
-): BackupFile {
-  return {
-    app: 'BAKR PRO',
-
-    version: 2,
-
-    createdAt:
-      new Date().toISOString(),
-
-    type,
-
-    data: getAppData(),
-  };
+async function makeBackup(type:BackupType):Promise<BackupFile>{
+  const full=await makeFullBackup();
+  const result:BackupFile={app:'BAKR PRO',version:2,createdAt:full.createdAt,type,data:full.data,fullChecksum:full.checksum};
+  toFullBackup(result);
+  return result;
 }
 
 /* ==============================
@@ -165,26 +85,13 @@ async function writeBackupFile(
 ) {
   await ensureBackupFolder();
 
-  await Filesystem.writeFile({
-    path:
-      `${BACKUP_FOLDER}/${fileName}`,
+  validateBackup(backup);
+  const raw=JSON.stringify(backup);
+  const opts={path:`${BACKUP_FOLDER}/${fileName}`,directory:Directory.Data,encoding:Encoding.UTF8};
+  await Filesystem.writeFile({...opts,data:raw,recursive:true});
+  const check=await Filesystem.readFile(opts);
+  if(check.data!==raw)throw new Error('تعذر التحقق من ملف النسخة الاحتياطية');
 
-    data:
-      JSON.stringify(
-        backup,
-        null,
-        2
-      ),
-
-    directory:
-      Directory.Data,
-
-    encoding:
-      Encoding.UTF8,
-
-    recursive:
-      true,
-  });
 }
 
 /* ==============================
@@ -234,12 +141,13 @@ function validateBackup(
     !backup ||
     !validApp ||
     !backup.data ||
-    typeof backup.data !== 'object'
+    typeof backup.data !== 'object' || Array.isArray(backup.data) || Object.values(backup.data).some(v=>typeof v!=='string')
   ) {
     throw new Error(
       'ملف النسخة الاحتياطية غير صالح'
     );
   }
+  if(backup.fullChecksum!==undefined)toFullBackup(backup);
 }
 
 /* ==============================
@@ -347,11 +255,11 @@ function weekId() {
 ============================== */
 
 function dailyFileName() {
-  return `daily-${dateId()}.json`;
+  return `daily-${dateId()}-full.json`;
 }
 
 function weeklyFileName() {
-  return `weekly-${weekId()}.json`;
+  return `weekly-${weekId()}-full.json`;
 }
 
 function manualFileName() {
@@ -436,46 +344,6 @@ async function listFileNames():
    الاحتفاظ بآخر عدد
 ============================== */
 
-async function keepLatest(
-  prefix: string,
-  maximum: number
-) {
-  const names =
-    await listFileNames();
-
-  const matching =
-    names
-      .filter(
-        (name) =>
-          name.startsWith(prefix)
-      )
-      .sort()
-      .reverse();
-
-  const oldFiles =
-    matching.slice(maximum);
-
-  for (
-    const fileName of oldFiles
-  ) {
-    try {
-      await Filesystem.deleteFile({
-        path:
-          `${BACKUP_FOLDER}/${fileName}`,
-
-        directory:
-          Directory.Data,
-      });
-    } catch {
-      // تجاهل
-    }
-  }
-}
-
-/* ==============================
-   نسخة يومية محلية
-============================== */
-
 export async function createDailyBackup() {
   const fileName =
     dailyFileName();
@@ -484,7 +352,7 @@ export async function createDailyBackup() {
     !(await fileExists(fileName))
   ) {
     const backup =
-      makeBackup('daily');
+      await makeBackup('daily');
 
     await writeBackupFile(
       fileName,
@@ -492,10 +360,7 @@ export async function createDailyBackup() {
     );
   }
 
-  await keepLatest(
-    'daily-',
-    7
-  );
+  // Retain backups until the user explicitly deletes them.
 
   return true;
 }
@@ -512,7 +377,7 @@ export async function createWeeklyBackup() {
     !(await fileExists(fileName))
   ) {
     const backup =
-      makeBackup('weekly');
+      await makeBackup('weekly');
 
     await writeBackupFile(
       fileName,
@@ -520,10 +385,7 @@ export async function createWeeklyBackup() {
     );
   }
 
-  await keepLatest(
-    'weekly-',
-    4
-  );
+  // Retain backups until the user explicitly deletes them.
 
   return true;
 }
@@ -643,7 +505,7 @@ export async function runAutomaticBackup() {
 
 export async function createManualBackup() {
   const backup =
-    makeBackup('manual');
+    await makeBackup('manual');
 
   const fileName =
     manualFileName();
@@ -663,81 +525,12 @@ export async function createManualBackup() {
    نسخة قبل الاستعادة
 ============================== */
 
-async function createBeforeRestoreBackup() {
-  const backup =
-    makeBackup(
-      'before_restore'
-    );
-
-  const fileName =
-    beforeRestoreFileName();
-
-  await writeBackupFile(
-    fileName,
-    backup
-  );
-
-  await keepLatest(
-    'before-restore-',
-    3
-  );
-
-  return {
-    fileName,
-    backup,
-  };
-}
-
-/* ==============================
-   استعادة البيانات
-============================== */
-
 export async function restoreBackup(
   backup: BackupFile
 ) {
   validateBackup(backup);
 
-  await createBeforeRestoreBackup();
-
-  const keysToDelete:
-    string[] = [];
-
-  for (
-    let i = 0;
-    i < localStorage.length;
-    i++
-  ) {
-    const key =
-      localStorage.key(i);
-
-    if (
-      key &&
-      isAppDataKey(key)
-    ) {
-      keysToDelete.push(key);
-    }
-  }
-
-  keysToDelete.forEach(
-    (key) => {
-      localStorage.removeItem(key);
-    }
-  );
-
-  Object.entries(
-    backup.data
-  ).forEach(
-    ([key, value]) => {
-      if (
-        isAppDataKey(key)
-      ) {
-        localStorage.setItem(
-          key,
-          value
-        );
-      }
-    }
-  );
+  await restoreFullBackup(toFullBackup(backup));
 
   return true;
 }
