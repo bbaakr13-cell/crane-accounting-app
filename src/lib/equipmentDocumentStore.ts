@@ -9,9 +9,10 @@ export type EquipmentTrashEntry={
   payload:Row;originalIndex:number;deletedAt:string;
 };
 const TRASH_PREFIX='trash:';
+export const DOCUMENT_TRASH_BACKUP_KEY='bakr_pro_equipment_trash_snapshot_v1';
 function checkTrash(value:unknown,key:string):EquipmentTrashEntry{
   const v=value as EquipmentTrashEntry;
-  if(!v||v.id!==key.slice(TRASH_PREFIX.length)||v.sourceStorageKey!==DOCUMENTS_KEY||
+  if(!v||typeof v.id!=='string'||!v.id||typeof v.title!=='string'||typeof v.entityType!=='string'||typeof v.subtitle!=='string'||v.id!==key.slice(TRASH_PREFIX.length)||v.sourceStorageKey!==DOCUMENTS_KEY||
      !Number.isSafeInteger(v.originalIndex)||v.originalIndex<0||typeof v.deletedAt!=='string')
     throw new Error('سجل محذوفات المعدات غير صالح');
   validateDocumentRows([v.payload]);
@@ -25,6 +26,21 @@ export function validateDocumentRows(value:unknown):Row[]{
     ids.add(row.id);
   }
   return value as Row[];
+}
+export function validateDocumentTrash(value:unknown):EquipmentTrashEntry[]{
+  if(!Array.isArray(value))throw new Error('صيغة محذوفات المعدات غير صالحة');
+  const ids=new Set<string>();
+  for(const entry of value){
+    if(!entry||typeof entry.id!=='string'||ids.has(entry.id))throw new Error('معرف محذوفات غير صالح أو مكرر');
+    checkTrash(entry,TRASH_PREFIX+entry.id);ids.add(entry.id);
+  }
+  return value;
+}
+async function readTrash(tx:IDBTransaction):Promise<EquipmentTrashEntry[]>{
+  const meta=tx.objectStore('meta');
+  const keys=(await request(meta.getAllKeys())).filter((k):k is string=>typeof k==='string'&&k.startsWith(TRASH_PREFIX));
+  const entries=await Promise.all(keys.map(async key=>checkTrash(await request(meta.get(key)),key)));
+  return entries.sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id));
 }
 function openDb(name=DB_NAME):Promise<IDBDatabase>{
   return new Promise((resolve,reject)=>{
@@ -81,9 +97,10 @@ export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'
       }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
     }finally{db.close();}
   }
-  async function save(rows:Row[],expectedRevision:number):Promise<State>{
+  async function save(rows:Row[],expectedRevision:number,trash?:EquipmentTrashEntry[]):Promise<State>{
     // Capture caller-owned data before starting any async work.
     const next=validateDocumentRows(structuredClone(rows));
+    const nextTrash=trash===undefined?undefined:validateDocumentTrash(structuredClone(trash));
     const db=await openDb(name);
     try{
       const tx=db.transaction(['documents','meta'],'readwrite');
@@ -98,6 +115,15 @@ export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'
         for(const row of old.rows)if(!ids.has(row.id))store.delete(row.id as string);
         for(const row of next)if(before.get(row.id)!==JSON.stringify(row))store.put(row,row.id as string);
         tx.objectStore('meta').put({revision:old.revision+1,order:next.map(r=>r.id)},'state');
+        if(nextTrash!==undefined){
+          const meta=tx.objectStore('meta');
+          const oldTrash=await readTrash(tx);
+          for(const entry of oldTrash)meta.delete(TRASH_PREFIX+entry.id);
+          for(const entry of nextTrash)meta.put(entry,TRASH_PREFIX+entry.id);
+          const checkedTrash=await readTrash(tx);
+          const sorted=[...nextTrash].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id));
+          if(JSON.stringify(checkedTrash)!==JSON.stringify(sorted))throw new Error('تعذر التحقق من محذوفات النسخة');
+        }
         const checked=await readState(tx);
         if(!checked||JSON.stringify(checked.rows)!==JSON.stringify(next))throw new Error('لم تتطابق المستندات بعد الحفظ');
         await done;return checked;
@@ -164,18 +190,32 @@ export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'
   async function deleteTrash(trashId:string){
     const db=await openDb(name);
     try{
-      const tx=db.transaction('meta','readwrite'),done=finished(tx),meta=tx.objectStore('meta');
+      const tx=db.transaction(['documents','meta'],'readwrite'),done=finished(tx),meta=tx.objectStore('meta');
       const key=TRASH_PREFIX+trashId;
       try{
         const raw=await request(meta.get(key));
         if(raw===undefined)throw new Error('العنصر المحذوف غير موجود');
-        checkTrash(raw,key);meta.delete(key);
+        checkTrash(raw,key);
+        const old=await readState(tx);
+        if(!old||old.revision>=Number.MAX_SAFE_INTEGER)throw new Error('تعذر تحديث إصدار المستندات');
+        meta.delete(key);
+        meta.put({revision:old.revision+1,order:old.rows.map(row=>row.id)},'state');
         if(await request(meta.get(key))!==undefined)throw new Error('تعذر التحقق من الحذف');
         await done;
       }catch(e){try{tx.abort();}catch{}await done.catch(()=>{});throw e;}
     }finally{db.close();}
   }
-  return {load,save,removeToTrash,listTrash,restoreTrash,deleteTrash};
+  async function snapshot(){
+    await load();
+    const db=await openDb(name);
+    try{
+      const tx=db.transaction(['documents','meta'],'readonly'),done=finished(tx);
+      const state=await readState(tx),trash=await readTrash(tx);
+      if(!state)throw new Error('تعذر قراءة المستندات');
+      await done;return {...state,trash};
+    }finally{db.close();}
+  }
+  return {load,save,removeToTrash,listTrash,restoreTrash,deleteTrash,snapshot};
 }
 
 // Keep the legacy backend authoritative until every reader and restore path
