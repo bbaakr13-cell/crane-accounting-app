@@ -118,7 +118,7 @@ export async function restoreFullBackup(backup:FullBackup) {
   const documentStore = USE_EQUIPMENT_DOCUMENT_IDB ? createEquipmentDocumentStore() : null;
   const previousDocuments = documentStore ? await documentStore.snapshot() : null;
   if(!documentStore&&Object.prototype.hasOwnProperty.call(verified.data,DOCUMENT_TRASH_BACKUP_KEY))throw new Error('هذه النسخة تحتاج إصدار التخزين الجديد؛ لم تتغير البيانات');
-  const nextDocuments = documentStore ? validateDocumentRows(JSON.parse(verified.data[DOCUMENTS_KEY] ?? '[]')) : null;
+  const nextDocuments = previousDocuments ? (Object.prototype.hasOwnProperty.call(verified.data,DOCUMENTS_KEY) ? validateDocumentRows(JSON.parse(verified.data[DOCUMENTS_KEY])) : previousDocuments.rows) : null;
   const nextTrash=documentStore&&Object.prototype.hasOwnProperty.call(verified.data,DOCUMENT_TRASH_BACKUP_KEY)?validateDocumentTrash(JSON.parse(verified.data[DOCUMENT_TRASH_BACKUP_KEY])):undefined;
   const before = await makeFullBackup();
   if(previousDocuments && (before.data[DOCUMENTS_KEY] !== JSON.stringify(previousDocuments.rows)||before.data[DOCUMENT_TRASH_BACKUP_KEY]!==JSON.stringify(previousDocuments.trash))) throw new Error('تغيرت المستندات أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
