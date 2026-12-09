@@ -109,6 +109,8 @@ jobs:
           node --experimental-strip-types equipment-document-smoke.mjs
           cp "$GITHUB_WORKSPACE/src/lib/driverStore.ts" "$GITHUB_WORKSPACE/tests/driver-live-smoke.mjs" .
           node --experimental-strip-types driver-live-smoke.mjs
+          cp "$GITHUB_WORKSPACE/src/lib/controlSummary.ts" "$GITHUB_WORKSPACE/tests/control-summary-smoke.mjs" .
+          node --experimental-strip-types control-summary-smoke.mjs
 
       - name: Install local PDF preview library
         working-directory: ${{ steps.project.outputs.dir }}
@@ -132,6 +134,8 @@ jobs:
           grep -rlF --include='*.js' '/storage-manager' dist/assets
           grep -rlF --include='*.js' 'إدارة مساحة التخزين' dist/assets
           grep -rlF --include='*.js' 'مختبر نقل بيانات السائقين' dist/assets
+          grep -rlF --include='*.js' 'BAKR CONTROL' dist/assets
+          grep -rlF --include='*.js' 'حفظ تقرير إنهاء اليوم PDF' dist/assets
 
       - name: Verify Capacitor version
         working-directory: ${{ steps.project.outputs.dir }}
