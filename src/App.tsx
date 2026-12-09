@@ -1,3 +1,4 @@
+import StorageManagerPage from '@/pages/StorageManagerPage';
 import { useEffect, useState } from 'react';
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -238,6 +239,7 @@ function App() {
         <Route path="/calculator" element={<CalculatorPage />} />
         <Route path="/backup" element={<BackupPage />} />
         <Route path="/recycle-bin" element={<RecycleBinPage />} />
+        <Route path="/storage-manager" element={<StorageManagerPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/about" element={<AboutPage />} />
       </Routes>
