@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 const ROOT = 'BAKR_MANAGED_FILES_V1';
 const SHARE_ROOT = 'BAKR_MANAGED_SHARE_V1';
@@ -73,7 +73,7 @@ export default function StorageManagerPage(){
     let cancelled=false;let task:any;let render:any;
     setPdfError('');
     void (async()=>{try{
-      const lib=await import('pdfjs-dist/legacy/build/pdf.mjs');
+      const lib=await import('pdfjs-dist');
       if(cancelled)return;
       lib.GlobalWorkerOptions.workerSrc=workerUrl;
       task=lib.getDocument({url:preview.url,isEvalSupported:false,enableXfa:false});
@@ -107,14 +107,14 @@ export default function StorageManagerPage(){
   });}
   function share(item:Item){void act(async()=>{
     const blob=await readBlob(item);
-    const result=await Filesystem.writeFile({path:SHARE_ROOT+'/'+validate(item.key),directory:Directory.Cache,data:await base64(blob),recursive:true});
+    const result=await Filesystem.writeFile({path:SHARE_ROOT+'/'+validate(item.key)+'/'+safeName(item.name),directory:Directory.Cache,data:await base64(blob),recursive:true});
     await Share.share({title:item.name,files:[result.uri],dialogTitle:'اختر التطبيق أو الشخص للمشاركة'});
     setMsg('تم فتح المشاركة. تأكد من وصول الملف قبل حذفه.');
   });}
   function remove(keys:string[]){const chosen=items.filter(x=>keys.includes(x.key));if(!chosen.length)return;
     if(!window.confirm('حذف نهائي لـ '+chosen.length+' ملف ('+sizeText(chosen.reduce((s,x)=>s+x.size,0))+') من خزانة التطبيق فقط؟ لا يمكن التراجع.'))return;
     void act(async()=>{let done=0;const failures:string[]=[];
-      for(const item of chosen){try{await Filesystem.deleteFile({path:dataPath(item.key),directory:Directory.Data});done++;try{await Filesystem.deleteFile({path:SHARE_ROOT+'/'+validate(item.key),directory:Directory.Cache});}catch{}if(preview?.item.key===item.key)setPreview(null);}catch(e){failures.push(item.name+': '+String(e));}}
+      for(const item of chosen){try{await Filesystem.deleteFile({path:dataPath(item.key),directory:Directory.Data});done++;try{await Filesystem.deleteFile({path:SHARE_ROOT+'/'+validate(item.key)+'/'+safeName(item.name),directory:Directory.Cache});}catch{}if(preview?.item.key===item.key)setPreview(null);}catch(e){failures.push(item.name+': '+String(e));}}
       await refresh();setMsg('تم حذف '+done+' ملف.'+(failures.length?' تعذر حذف: '+failures.join('؛ '):''));
     });
   }
