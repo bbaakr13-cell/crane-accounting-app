@@ -1,45 +1,66 @@
-import {catalog,assertCurrent,removeAttachment,DOCUMENT_KEY,type Catalog,type Attachment} from './legacyAttachmentCatalog';
+import {catalog,assertCurrent,removeAttachment,DOCUMENT_KEY,DRIVER_KEY,type Catalog,type Attachment} from './legacyAttachmentCatalog';
 import {USE_EQUIPMENT_DOCUMENT_IDB,createEquipmentDocumentStore,validateDocumentRows} from './equipmentDocumentStore';
-
-export type ActiveAttachmentCatalog=Catalog & {documentRevision?:number};
-type DocumentState=Awaited<ReturnType<ReturnType<typeof createEquipmentDocumentStore>['load']>>;
-function reader(state:DocumentState){
-  const raw=JSON.stringify(state.rows);
-  return {getItem:(key:string)=>key===DOCUMENT_KEY?raw:localStorage.getItem(key)};
-}
+import {USE_DRIVER_IDB,createDriverStore,validateDriverRows} from './driverStore';
+export type ActiveAttachmentCatalog=Catalog & {documentRevision?:number;driverRevision?:number};
+function reader(key:string,rows:unknown[]){const raw=JSON.stringify(rows);return {getItem:(name:string)=>name===key?raw:localStorage.getItem(name)};}
 export async function readActiveAttachmentCatalog():Promise<ActiveAttachmentCatalog>{
-  if(!USE_EQUIPMENT_DOCUMENT_IDB)return catalog();
-  try{
-    const state=await createEquipmentDocumentStore().load();
-    return {...catalog(reader(state)),documentRevision:state.revision};
-  }catch(e){
-    const result=catalog({getItem:key=>key===DOCUMENT_KEY?null:localStorage.getItem(key)});
-    result.errors.push('تعذر تحميل مستندات المعدات من التخزين الجديد: '+String(e));
-    return result;
+  const overrides=new Map<string,string|null>(),errors:string[]=[];
+  let documentRevision:number|undefined,driverRevision:number|undefined;
+  if(USE_EQUIPMENT_DOCUMENT_IDB){
+    overrides.set(DOCUMENT_KEY,null);
+    try{const state=await createEquipmentDocumentStore().load();overrides.set(DOCUMENT_KEY,JSON.stringify(state.rows));documentRevision=state.revision;}
+    catch(e){errors.push('تعذر تحميل مستندات المعدات: '+String(e));}
   }
+  if(USE_DRIVER_IDB){
+    overrides.set(DRIVER_KEY,null);
+    try{const state=await createDriverStore().load();overrides.set(DRIVER_KEY,JSON.stringify(state.rows));driverRevision=state.revision;}
+    catch(e){errors.push('تعذر تحميل صور السائقين: '+String(e));}
+  }
+  const result=catalog({getItem:key=>overrides.has(key)?overrides.get(key)!:localStorage.getItem(key)});
+  return {...result,errors:[...result.errors,...errors],documentRevision,driverRevision};
 }
 async function currentDocument(snapshot:ActiveAttachmentCatalog){
-  const store=createEquipmentDocumentStore();
-  const state=await store.load();
+  const store=createEquipmentDocumentStore(),state=await store.load();
   if(snapshot.documentRevision!==state.revision)throw new Error('تغيرت المستندات؛ حدّث القائمة');
+  return {store,state};
+}
+async function currentDriver(snapshot:ActiveAttachmentCatalog){
+  const store=createDriverStore(),state=await store.load();
+  if(snapshot.driverRevision!==state.revision)throw new Error('تغيرت بيانات السائقين؛ حدّث القائمة');
   return {store,state};
 }
 export async function assertActiveAttachment(item:Attachment,snapshot:ActiveAttachmentCatalog){
   if(USE_EQUIPMENT_DOCUMENT_IDB&&item.source===DOCUMENT_KEY){
     const {state}=await currentDocument(snapshot);
-    return assertCurrent(item,snapshot,reader(state));
+    return assertCurrent(item,snapshot,reader(DOCUMENT_KEY,state.rows));
+  }
+  if(USE_DRIVER_IDB&&item.source===DRIVER_KEY){
+    const {state}=await currentDriver(snapshot);
+    return assertCurrent(item,snapshot,reader(DRIVER_KEY,state.rows));
   }
   return assertCurrent(item,snapshot);
 }
-export async function removeActiveAttachment(item:Attachment,snapshot:ActiveAttachmentCatalog){
-  if(!USE_EQUIPMENT_DOCUMENT_IDB||item.source!==DOCUMENT_KEY)return removeAttachment(item,snapshot);
-  const {store,state}=await currentDocument(snapshot);
-  let raw=JSON.stringify(state.rows);
-  // Reuse the allow-listed field-only removal against an isolated memory adapter.
+function removeFromSnapshot(item:Attachment,snapshot:ActiveAttachmentCatalog,rows:unknown[]){
+  let raw=JSON.stringify(rows);
   const bytes=removeAttachment(item,snapshot,{
-    getItem:key=>key===DOCUMENT_KEY?raw:null,
-    setItem:(key,value)=>{if(key!==DOCUMENT_KEY)throw new Error('مصدر غير صالح');raw=value;}
+    getItem:key=>key===item.source?raw:null,
+    setItem:(key,value)=>{if(key!==item.source)throw new Error('مصدر غير صالح');raw=value;}
   });
-  await store.save(validateDocumentRows(JSON.parse(raw)),state.revision);
-  return bytes;
+  return {bytes,rows:JSON.parse(raw)};
+}
+export async function removeActiveAttachment(item:Attachment,snapshot:ActiveAttachmentCatalog){
+  if(USE_EQUIPMENT_DOCUMENT_IDB&&item.source===DOCUMENT_KEY){
+    const {store,state}=await currentDocument(snapshot);
+    const result=removeFromSnapshot(item,snapshot,state.rows);
+    await store.save(validateDocumentRows(result.rows),state.revision);
+    return result.bytes;
+  }
+  if(USE_DRIVER_IDB&&item.source===DRIVER_KEY){
+    const {store,state}=await currentDriver(snapshot);
+    const result=removeFromSnapshot(item,snapshot,state.rows);
+    await store.save(validateDriverRows(result.rows),state.revision);
+    window.dispatchEvent(new Event('bakr-pro-drivers-updated'));
+    return result.bytes;
+  }
+  return removeAttachment(item,snapshot);
 }
