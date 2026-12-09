@@ -1,3 +1,4 @@
+import { readActiveDrivers } from '@/lib/driverStore';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -5,7 +6,6 @@ import { fetchEquipment, type Equipment } from '@/lib/equipment';
 import { CalendarDays, Check, ChevronDown, Pencil, Search, Trash2, Truck, UserRound } from 'lucide-react';
 
 // Keep the existing storage keys and record structure. DriversPage-1 reads this key.
-const DRIVER_KEY = 'crane_drivers_v1';
 const STORAGE_KEY = 'crane_accounting_driver_equipment_expenses_v1';
 type Driver = { id: number | string; name: string; phone?: string };
 type ExpenseRecord = {
@@ -44,7 +44,8 @@ const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new
 export function DriverEquipmentExpensesPage() {
   const [searchParams] = useSearchParams();
   const requestedEquipmentId = searchParams.get('equipmentId') || '';
-  const [drivers] = useState<Driver[]>(() => readArray<Driver>(DRIVER_KEY));
+  const [drivers,setDrivers] = useState<Driver[]>([]);
+  const [driverLoadError,setDriverLoadError]=useState('');
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [records, setRecords] = useState<ExpenseRecord[]>(() => readArray<ExpenseRecord>(STORAGE_KEY));
   const [mode, setMode] = useState<Mode>('equipment');
@@ -72,6 +73,12 @@ export function DriverEquipmentExpensesPage() {
     return () => { mounted = false; };
   }, [requestedEquipmentId]);
 
+  useEffect(()=>{
+    let live=true;let generation=0;
+    const refresh=()=>{const n=++generation;void readActiveDrivers<Driver>().then(rows=>{if(live&&n===generation){setDrivers(rows);setDriverLoadError('');}}).catch(e=>{if(live&&n===generation){setDrivers([]);setDriverLoadError('تعذر قراءة السائقين: '+String(e));}});};
+    refresh();window.addEventListener('focus',refresh);window.addEventListener('bakr-pro-drivers-updated',refresh);
+    return()=>{live=false;window.removeEventListener('focus',refresh);window.removeEventListener('bakr-pro-drivers-updated',refresh);};
+  },[]);
   const selectedEquipment = equipment.find(e => String(e.id) === equipmentId);
   const selectedDriver = drivers.find(d => String(d.id) === driverId);
   const today = getToday();
@@ -108,7 +115,7 @@ export function DriverEquipmentExpensesPage() {
     if (!value.trim() || !Number.isFinite(numeric) || numeric <= 0) { setError('اكتب مبلغاً صحيحاً أكبر من صفر.'); return; }
     if (mode === 'equipment' && !selectedEquipment) { setError('اختر الكرين أو المعدة.'); return; }
     if (mode === 'equipment' && !category.trim()) { setError('اكتب وصف المصروف، مثل ديزل أو قطع غيار.'); return; }
-    if (mode === 'driver' && !selectedDriver) { setError('اختر السائق أولاً.'); return; }
+    if (mode === 'driver' && (!selectedDriver||driverLoadError)) { setError(driverLoadError||'اختر السائق أولاً.'); return; }
     const now = new Date().toISOString();
     const old = editingId === null ? undefined : records.find(r => r.id === editingId);
     const record: ExpenseRecord = {
