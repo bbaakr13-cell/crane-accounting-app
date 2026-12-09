@@ -1,4 +1,4 @@
-import { DOCUMENTS_KEY, USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore, readEquipmentDocumentsForBackup, validateDocumentRows } from './equipmentDocumentStore';
+import { DOCUMENTS_KEY, DOCUMENT_TRASH_BACKUP_KEY, USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore, validateDocumentRows, validateDocumentTrash } from './equipmentDocumentStore';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
@@ -32,7 +32,7 @@ function dataSnapshot() {
   const data: Record<string,string> = Object.create(null);
   for (let i=0;i<localStorage.length;i++) {
     const key = localStorage.key(i);
-    if (key && key !== DB_SNAPSHOT_KEY && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
+    if (key && key !== DB_SNAPSHOT_KEY && key !== DOCUMENT_TRASH_BACKUP_KEY && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
       const value=localStorage.getItem(key);
       if (value !== null) data[key]=value;
     }
@@ -50,8 +50,9 @@ export async function makeFullBackup(): Promise<FullBackup> {
   const db = await readOfflineDatabaseForBackup();
   const local = dataSnapshot();
   if (USE_EQUIPMENT_DOCUMENT_IDB) {
-    const documents = await readEquipmentDocumentsForBackup();
-    if (documents !== null) local[DOCUMENTS_KEY] = documents;
+    const snapshot=await createEquipmentDocumentStore().snapshot();
+    local[DOCUMENTS_KEY]=JSON.stringify(snapshot.rows);
+    local[DOCUMENT_TRASH_BACKUP_KEY]=JSON.stringify(snapshot.trash);
   }
   // Old migrated data can be stale. Keep it in localStorage, but export the
   // actual current database separately, with no stale duplicate in the report.
@@ -70,6 +71,11 @@ export function parseFullBackup(text:string): FullBackup {
   if (o.format === fullFormat) {
     if (!Object.prototype.hasOwnProperty.call(normalized, DB_SNAPSHOT_KEY)) throw new Error('النسخة لا تحتوي قاعدة البيانات الحالية');
     validateOfflineDatabase(JSON.parse(normalized[DB_SNAPSHOT_KEY]));
+    if(Object.prototype.hasOwnProperty.call(normalized,DOCUMENT_TRASH_BACKUP_KEY)){
+      if(!Object.prototype.hasOwnProperty.call(normalized,DOCUMENTS_KEY))throw new Error('نسخة المستندات غير مكتملة');
+      validateDocumentRows(JSON.parse(normalized[DOCUMENTS_KEY]));
+      validateDocumentTrash(JSON.parse(normalized[DOCUMENT_TRASH_BACKUP_KEY]));
+    }
     if (o.items !== Object.keys(normalized).length) throw new Error('عدد أقسام النسخة غير مطابق');
   }
   return o as FullBackup;
@@ -96,7 +102,9 @@ export async function exportFullBackup() {
   const backup=await makeFullBackup();
   if(backup.items===0) throw new Error('لا توجد بيانات محفوظة للتصدير');
   const name=`BAKR-PRO-FULL-${fileStamp()}.json`;
-  await saveAndShare(name,JSON.stringify(backup,null,2),'application/json',false);
+  const raw=JSON.stringify(backup);
+  parseFullBackup(raw); // never export a JSON file this version cannot read back
+  await saveAndShare(name,raw,'application/json',false);
   return {name,items:backup.items};
 }
 export async function restoreFullBackup(backup:FullBackup) {
@@ -108,10 +116,12 @@ export async function restoreFullBackup(backup:FullBackup) {
   }
   const database = validateOfflineDatabase(JSON.parse(verified.data[DB_SNAPSHOT_KEY]));
   const documentStore = USE_EQUIPMENT_DOCUMENT_IDB ? createEquipmentDocumentStore() : null;
-  const previousDocuments = documentStore ? await documentStore.load() : null;
+  const previousDocuments = documentStore ? await documentStore.snapshot() : null;
+  if(!documentStore&&Object.prototype.hasOwnProperty.call(verified.data,DOCUMENT_TRASH_BACKUP_KEY))throw new Error('هذه النسخة تحتاج إصدار التخزين الجديد؛ لم تتغير البيانات');
   const nextDocuments = documentStore ? validateDocumentRows(JSON.parse(verified.data[DOCUMENTS_KEY] ?? '[]')) : null;
+  const nextTrash=documentStore&&Object.prototype.hasOwnProperty.call(verified.data,DOCUMENT_TRASH_BACKUP_KEY)?validateDocumentTrash(JSON.parse(verified.data[DOCUMENT_TRASH_BACKUP_KEY])):undefined;
   const before = await makeFullBackup();
-  if(previousDocuments && before.data[DOCUMENTS_KEY] !== JSON.stringify(previousDocuments.rows)) throw new Error('تغيرت المستندات أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
+  if(previousDocuments && (before.data[DOCUMENTS_KEY] !== JSON.stringify(previousDocuments.rows)||before.data[DOCUMENT_TRASH_BACKUP_KEY]!==JSON.stringify(previousDocuments.trash))) throw new Error('تغيرت المستندات أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
   const safeName = `BAKR-PRO-BEFORE-RESTORE-${fileStamp()}-${Date.now()}.json`;
   const safeText = JSON.stringify(before);
   const safeOpts = {path:`BAKR_PRO/${safeName}`,directory:Directory.Data,encoding:Encoding.UTF8};
@@ -119,7 +129,7 @@ export async function restoreFullBackup(backup:FullBackup) {
   const checked = await Filesystem.readFile(safeOpts);
   if (checked.data !== safeText) throw new Error('تعذر التحقق من نسخة الأمان؛ لم تبدأ الاستعادة');
   const existing = dataSnapshot();
-  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
+  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY&&key!==DOCUMENT_TRASH_BACKUP_KEY&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
   const replaceLocal = (values:Record<string,string>) => withoutRecycleAutoGuard(() => {
     Object.keys(dataSnapshot()).forEach(key => { if (!Object.prototype.hasOwnProperty.call(values,key)) localStorage.removeItem(key); });
     Object.entries(values).forEach(([key,value])=>localStorage.setItem(key,value));
@@ -128,7 +138,7 @@ export async function restoreFullBackup(backup:FullBackup) {
   try {
     replaceLocal(next);
     if(documentStore && previousDocuments && nextDocuments){
-      const restored=await documentStore.save(nextDocuments,previousDocuments.revision);
+      const restored=await documentStore.save(nextDocuments,previousDocuments.revision,nextTrash);
       restoredRevision=restored.revision;
     }
     await restoreOfflineDatabaseFromBackup(database);
@@ -136,7 +146,7 @@ export async function restoreFullBackup(backup:FullBackup) {
     const rollbackFailures:unknown[]=[];
     try { replaceLocal(existing); } catch(e){rollbackFailures.push(e);}
     if(documentStore && previousDocuments && restoredRevision!==undefined){
-      try{await documentStore.save(previousDocuments.rows,restoredRevision);}catch(e){rollbackFailures.push(e);}
+      try{await documentStore.save(previousDocuments.rows,restoredRevision,previousDocuments.trash);}catch(e){rollbackFailures.push(e);}
     }
     if(rollbackFailures.length){console.error(rollbackFailures);throw new Error(`تعذرت الاستعادة والتراجع التلقائي. نسخة الأمان محفوظة: ${safeName}`);}
     throw error;
