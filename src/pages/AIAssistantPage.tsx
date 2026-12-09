@@ -1,3 +1,4 @@
+import { USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore } from '@/lib/equipmentDocumentStore';
 import {
   Bot, Send, Sparkles, TrendingUp, Wallet, Receipt, BarChart3, Mic, MicOff,
   Volume2, VolumeX, Users, Wrench, FileText, AlertTriangle, ExternalLink,
@@ -263,7 +264,10 @@ export function AIAssistantPage(){
   if(results[4].status==='fulfilled')setFleet(results[4].value);
   setCloudReady(results[2].status==='fulfilled'&&results[3].status==='fulfilled');
   setReadError(results.some(r=>r.status==='rejected')?'تعذّر جلب بعض سجلات الأعمال من قاعدة البيانات. تأكد من الاتصال عند طلب التقارير السحابية.':'');
-  setDrivers(readArray<Driver>(DRIVER_KEY));setExpenses(readArray<ExpenseRecord>(EXPENSE_KEY));setEquipmentDocs(readArray<EquipmentFile>(DOCUMENTS_KEY));
+  setDrivers(readArray<Driver>(DRIVER_KEY));setExpenses(readArray<ExpenseRecord>(EXPENSE_KEY));if(USE_EQUIPMENT_DOCUMENT_IDB){
+    try{const state=await createEquipmentDocumentStore().load();setEquipmentDocs(state.rows as unknown as EquipmentFile[]);}
+    catch(e){console.error(e);setReadError('تعذرت قراءة مستندات المعدات من التخزين الجديد.');}
+  }else{setEquipmentDocs(readArray<EquipmentFile>(DOCUMENTS_KEY));}
  }
  const alerts=useMemo(()=>{const out:{equipment:string;title:string;days:number}[]=[];equipmentDocs.forEach(e=>{const items:[string,string|undefined][]=[['رخصة الكرين',e.registration?.expiryDate],['TUV الكرين',e.craneTuv?.expiryDate],['التأمين',e.insurance?.expiryDate],['إقامة السائق',e.driver?.iqamaExpiry],['رخصة السائق',e.driver?.licenseExpiry],['TUV السائق',e.driver?.tuvExpiryDate]];items.forEach(([title,date])=>{const days=daysUntil(date||'');if(days!==null&&days<=30)out.push({equipment:e.name||e.brand||'معدة',title,days})})});return out.sort((a,b)=>a.days-b.days)},[equipmentDocs]);
  function driverFor(q:string){
