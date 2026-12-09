@@ -103,6 +103,8 @@ jobs:
           node --experimental-strip-types driver-migration-smoke.mjs
           cp "$GITHUB_WORKSPACE/src/lib/legacyAttachmentCatalog.ts" "$GITHUB_WORKSPACE/tests/legacy-attachment-smoke.mjs" .
           node --experimental-strip-types legacy-attachment-smoke.mjs
+          cp "$GITHUB_WORKSPACE/src/lib/vaultBackup.ts" "$GITHUB_WORKSPACE/src/lib/vaultBackupFormat.ts" "$GITHUB_WORKSPACE/tests/vault-backup-smoke.mjs" .
+          node --experimental-strip-types vault-backup-smoke.mjs
 
       - name: Install local PDF preview library
         working-directory: ${{ steps.project.outputs.dir }}
@@ -315,6 +317,7 @@ jobs:
               assert 'مختبر نقل بيانات السائقين'.encode() in bundle, 'Driver migration lab missing from entry script'
               assert 'مختبر الملفات كبيرة الحجم'.encode() in bundle, 'Large file lab missing from entry script'
               assert 'مرفقات السائقين والمعدات'.encode() in bundle, 'Attachment manager missing from entry script'
+              assert 'نسخ احتياطي لخزانة الملفات'.encode() in bundle, 'Vault backup UI missing from entry script'
               assert any(b'STORAGE-MANAGER-V2' in z.read(n) for n in files), 'Storage manager build marker missing from APK'
               assert any(b'/storage-manager' in z.read(n) for n in files), 'Storage manager route missing from APK'
           print('Verified storage manager marker and route in packaged APK')
