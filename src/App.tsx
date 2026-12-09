@@ -8,6 +8,7 @@ import { Capacitor } from '@capacitor/core';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { SimpleHomePage } from '@/pages/SimpleHomePage';
 import { CommandCenterPage } from '@/pages/CommandCenterPage';
+import { ControlHubPage } from '@/pages/ControlHubPage';
 import { TransactionsPage } from '@/pages/TransactionsPage';
 import { AddPage } from '@/pages/AddPage';
 import { AddEquipmentPage } from '@/pages/AddEquipmentPage';
@@ -204,6 +205,7 @@ function App() {
         <Route path="/" element={<SimpleHomePage />} />
         <Route path="/legacy-dashboard" element={<DashboardPage />} />
         <Route path="/command-center" element={<CommandCenterPage />} />
+        <Route path="/control" element={<ControlHubPage />} />
         <Route path="/ai" element={<AIAssistantPage />} />
         <Route path="/opportunity-radar" element={<OpportunityRadarPage />} />
         <Route path="/marketing-center" element={<MarketingCenterPage />} />
