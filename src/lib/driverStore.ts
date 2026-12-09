@@ -1,5 +1,6 @@
 // Live driver storage, independent of the copy-only migration laboratory.
 export const DRIVER_KEY='crane_drivers_v1';
+export const DRIVER_TRASH_BACKUP_KEY='bakr_pro_driver_trash_snapshot_v1';
 const DB='bakr_drivers_live_v1';
 const PHOTO_FIELDS=['driverImage','equipmentImage'] as const;
 type Field=typeof PHOTO_FIELDS[number];
@@ -8,7 +9,7 @@ type Photo={id:string;field:Field;value:string};
 type Archive={id:string;payload:Row;originalIndex:number;deletedAt:string};
 type State={revision:number;rows:Row[];trash:Archive[]};
 export const USE_DRIVER_IDB=import.meta.env?.VITE_BAKR_DRIVER_TEST==='1';
-function validate(value:unknown):Row[]{
+export function validateDriverRows(value:unknown):Row[]{
   if(!Array.isArray(value))throw new Error('سجلات السائقين غير صالحة');
   const ids=new Set<string>();
   for(const row of value){
@@ -17,12 +18,12 @@ function validate(value:unknown):Row[]{
   }
   return value as Row[];
 }
-function validateTrash(value:unknown):Archive[]{
+export function validateDriverTrash(value:unknown):Archive[]{
   if(!Array.isArray(value))throw new Error('محذوفات السائقين غير صالحة');
   const ids=new Set<string>();
   for(const entry of value){
     if(!entry||typeof entry.id!=='string'||!entry.id||ids.has(entry.id)||!Number.isSafeInteger(entry.originalIndex)||entry.originalIndex<0||typeof entry.deletedAt!=='string')throw new Error('سجل محذوف غير صالح');
-    validate([entry.payload]);ids.add(entry.id);
+    validateDriverRows([entry.payload]);ids.add(entry.id);
   }
   return value;
 }
@@ -58,7 +59,7 @@ async function read(tx:IDBTransaction):Promise<State|null>{
   ]);
   if(meta===undefined){if(records.length||photos.length||trash.length)throw new Error('قاعدة السائقين غير مكتملة');return null;}
   if(!Number.isSafeInteger(meta.revision)||meta.revision<1||!Array.isArray(meta.order)||meta.order.some((id:unknown)=>typeof id!=='string')||new Set(meta.order).size!==meta.order.length)throw new Error('فهرس السائقين غير صالح');
-  const rows=validate(records),map=new Map(rows.map(row=>[String(row.id),{...row}]));
+  const rows=validateDriverRows(records),map=new Map(rows.map(row=>[String(row.id),{...row}]));
   if(map.size!==meta.order.length)throw new Error('عدد السجلات غير مطابق');
   for(const photo of photos as Photo[]){
     const row=map.get(photo.id);
@@ -66,7 +67,7 @@ async function read(tx:IDBTransaction):Promise<State|null>{
     row[photo.field]=photo.value;
   }
   const ordered=meta.order.map((id:string)=>{const row=map.get(id);if(!row)throw new Error('سجل سائق مفقود');return row;});
-  return {revision:meta.revision,rows:ordered,trash:validateTrash(trash).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id))};
+  return {revision:meta.revision,rows:ordered,trash:validateDriverTrash(trash).sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id))};
 }
 function put(tx:IDBTransaction,row:Row){
   const {record,photos}=split(row),id=String(row.id),store=tx.objectStore('photos');
@@ -86,7 +87,7 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
   async function load():Promise<State>{
     return transaction(async tx=>{
       const existing=await read(tx);if(existing)return existing;
-      const raw=storage.getItem(DRIVER_KEY),rows=validate(raw===null?[]:JSON.parse(raw));
+      const raw=storage.getItem(DRIVER_KEY),rows=validateDriverRows(raw===null?[]:JSON.parse(raw));
       for(const row of rows)put(tx,row);
       tx.objectStore('meta').put({revision:1,order:rows.map(row=>String(row.id))},'state');
       const verified=await read(tx);
@@ -95,7 +96,7 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
     });
   }
   async function save(rows:Row[],expectedRevision:number,options:{trash?:Archive[];archiveRemoved?:boolean}={}):Promise<State>{
-    const next=validate(structuredClone(rows)),incoming=options.trash===undefined?undefined:validateTrash(structuredClone(options.trash));
+    const next=validateDriverRows(structuredClone(rows)),incoming=options.trash===undefined?undefined:validateDriverTrash(structuredClone(options.trash));
     return transaction(async tx=>{
       const old=await read(tx);
       if(!old||old.revision!==expectedRevision||old.revision>=Number.MAX_SAFE_INTEGER)throw new Error('تغيرت سجلات السائقين؛ حدّث الصفحة');
@@ -110,7 +111,7 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
       }
       for(const row of next)if(before.get(String(row.id))!==canonical(row))put(tx,row);
       const archive=tx.objectStore('trash');archive.clear();
-      for(const entry of validateTrash(trash))archive.put(entry,entry.id);
+      for(const entry of validateDriverTrash(trash))archive.put(entry,entry.id);
       tx.objectStore('meta').put({revision:old.revision+1,order:next.map(r=>String(r.id))},'state');
       const verified=await read(tx);
       const sorted=[...trash].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)||a.id.localeCompare(b.id));
@@ -134,5 +135,5 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
 }
 export async function readActiveDrivers<T>():Promise<T[]>{
   if(USE_DRIVER_IDB)return (await createDriverStore().load()).rows as unknown as T[];
-  return validate(JSON.parse(localStorage.getItem(DRIVER_KEY)??'[]')) as unknown as T[];
+  return validateDriverRows(JSON.parse(localStorage.getItem(DRIVER_KEY)??'[]')) as unknown as T[];
 }
