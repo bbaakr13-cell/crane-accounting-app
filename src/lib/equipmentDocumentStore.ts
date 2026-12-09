@@ -93,3 +93,18 @@ export function createEquipmentDocumentStore(name=DB_NAME,storage:Pick<Storage,'
   }
   return {load,save};
 }
+
+// Keep the legacy backend authoritative until every reader and restore path
+// has been integrated. A single switch controls all consumers.
+export const USE_EQUIPMENT_DOCUMENT_IDB: boolean = false;
+export async function readEquipmentDocumentsForBackup():Promise<string|null>{
+  if(!USE_EQUIPMENT_DOCUMENT_IDB)return localStorage.getItem(DOCUMENTS_KEY);
+  return JSON.stringify((await createEquipmentDocumentStore().load()).rows);
+}
+export async function replaceEquipmentDocumentsFromBackup(raw:string|null){
+  const rows=validateDocumentRows(raw===null?[]:JSON.parse(raw));
+  if(!USE_EQUIPMENT_DOCUMENT_IDB)throw new Error('التخزين الجديد لم يعتمد بعد');
+  const store=createEquipmentDocumentStore();
+  const current=await store.load();
+  return store.save(rows,current.revision);
+}
