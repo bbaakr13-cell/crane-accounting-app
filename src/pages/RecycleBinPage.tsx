@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { USE_EQUIPMENT_DOCUMENT_IDB, DOCUMENTS_KEY, createEquipmentDocumentStore, validateDocumentRows } from '@/lib/equipmentDocumentStore';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RotateCcw,
   Search,
@@ -11,18 +12,34 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import {
   RECYCLE_BIN_EVENT,
   deleteRecycleItemPermanently,
-  emptyRecycleBin,
   readRecycleBin,
   restoreRecycleItem,
   type RecycleBinItem,
 } from '@/lib/recycleBin';
 
 export function RecycleBinPage() {
-  const [items, setItems] = useState<RecycleBinItem[]>([]);
+  type Entry=RecycleBinItem & {documentTrash?:true};
+  const [items, setItems] = useState<Entry[]>([]);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const lock=useRef(false);
+  const generation=useRef(0);
   const [search, setSearch] = useState('');
 
-  function loadItems() {
-    setItems(readRecycleBin());
+  async function loadItems() {
+    const current=++generation.current;
+    const legacy=readRecycleBin();
+    try{
+      const documents=USE_EQUIPMENT_DOCUMENT_IDB?await createEquipmentDocumentStore().listTrash():[];
+      if(current===generation.current){
+        setItems([...legacy,...documents.map(entry=>({...entry,documentTrash:true as const}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)));
+        setError('');
+      }
+    }catch(e){if(current===generation.current){setItems(legacy);setError('تعذر قراءة محذوفات المعدات: '+String(e));}}
+  }
+  async function act(fn:()=>Promise<void>){
+    if(lock.current)return;lock.current=true;setBusy(true);
+    try{await fn();}catch(e){alert(String(e));}finally{await loadItems();lock.current=false;setBusy(false);}
   }
 
   useEffect(() => {
@@ -74,46 +91,44 @@ export function RecycleBinPage() {
     });
   }, [items, search]);
 
-  function handleRestore(item: RecycleBinItem) {
-    const result = restoreRecycleItem(item.id);
-
-    if (!result.ok) {
-      alert(result.message);
-      return;
-    }
-
-    loadItems();
-    alert('تمت استعادة العنصر');
+  function handleRestore(item:Entry){
+    void act(async()=>{
+      if(item.documentTrash){await createEquipmentDocumentStore().restoreTrash(item.id);}
+      else if(USE_EQUIPMENT_DOCUMENT_IDB&&item.sourceStorageKey===DOCUMENTS_KEY){
+        const store=createEquipmentDocumentStore(),state=await store.load();
+        const [row]=validateDocumentRows([item.payload]);
+        const existing=state.rows.find(r=>r.id===row.id);
+        if(existing&&JSON.stringify(existing)!==JSON.stringify(row))throw new Error('توجد معدة بالمعرف نفسه ومحتوى مختلف؛ لم تستبدل.');
+        if(!existing){
+          const rows=[...state.rows];
+          rows.splice(Math.max(0,Math.min(item.originalIndex??rows.length,rows.length)),0,row);
+          await store.save(rows,state.revision);
+        }
+        deleteRecycleItemPermanently(item.id);
+      }else{
+        const result=restoreRecycleItem(item.id);
+        if(result.ok===false)throw new Error(result.message);
+      }
+      alert('تمت استعادة العنصر');
+    });
   }
-
-  function handlePermanentDelete(item: RecycleBinItem) {
-    const ok = window.confirm(
-      `حذف "${item.title}" نهائيًا؟\n\nلن يمكن استعادته بعد ذلك.`,
-    );
-
-    if (!ok) {
-      return;
-    }
-
-    deleteRecycleItemPermanently(item.id);
-    loadItems();
+  function handlePermanentDelete(item:Entry){
+    if(!window.confirm('حذف '+item.title+' نهائيًا؟ لن يمكن استعادته بعد ذلك.'))return;
+    void act(async()=>{
+      if(item.documentTrash)await createEquipmentDocumentStore().deleteTrash(item.id);
+      else deleteRecycleItemPermanently(item.id);
+    });
   }
-
-  function handleEmptyBin() {
-    if (!items.length) {
-      return;
-    }
-
-    const ok = window.confirm(
-      'إفراغ سلة المحذوفات بالكامل؟\n\nلن يمكن استعادة العناصر بعد ذلك.',
-    );
-
-    if (!ok) {
-      return;
-    }
-
-    emptyRecycleBin();
-    loadItems();
+  function handleEmptyBin(){
+    if(!items.length||error)return;
+    if(!window.confirm('إفراغ سلة المحذوفات بالكامل؟ لن يمكن استعادة العناصر بعد ذلك.'))return;
+    void act(async()=>{
+      // Only delete entries visible at confirmation; do not erase newly archived rows.
+      for(const item of items){
+        if(item.documentTrash)await createEquipmentDocumentStore().deleteTrash(item.id);
+        else deleteRecycleItemPermanently(item.id);
+      }
+    });
   }
 
   return (
@@ -163,7 +178,7 @@ export function RecycleBinPage() {
           <button
             type="button"
             onClick={handleEmptyBin}
-            disabled={!items.length}
+            disabled={busy||!items.length||!!error}
             style={{
               border: '1px solid rgba(239,68,68,.28)',
               borderRadius: 14,
@@ -247,6 +262,7 @@ export function RecycleBinPage() {
           }}
         >
           عدد العناصر: {items.length}
+          {error&&<p role="alert" style={{color:'#fda4af'}}>{error}</p>}
         </div>
 
         {!filteredItems.length ? (
@@ -289,7 +305,7 @@ export function RecycleBinPage() {
           >
             {filteredItems.map((item) => (
               <div
-                key={item.id}
+                key={(item.documentTrash?'idb:':'legacy:')+item.id}
                 style={{
                   borderRadius: 18,
                   padding: 15,
@@ -355,6 +371,7 @@ export function RecycleBinPage() {
                   >
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={() =>
                         handleRestore(item)
                       }
@@ -378,6 +395,7 @@ export function RecycleBinPage() {
 
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={() =>
                         handlePermanentDelete(item)
                       }
