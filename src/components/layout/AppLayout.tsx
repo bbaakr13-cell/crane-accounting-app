@@ -3,6 +3,7 @@ import { ReactNode, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
+  LayoutGrid,
   Bell,
   Settings,
   X,
@@ -39,66 +40,13 @@ export function AppLayout({
   
 
   const menuItems = [
-    {
-      label: 'الرئيسية',
-      icon: Home,
-      path: '/',
-    },
-    {
-      label: 'مركز التنبيهات الذكي',
-      icon: Bell,
-      path: '/command-center',
-    },
-    {
-      label: 'المعدات',
-      icon: Truck,
-      path: '/equipment',
-    },
-    {
-      label: 'العملاء',
-      icon: Users,
-      path: '/customers',
-    },
-    {
-      label: 'الحساب الشهري',
-      icon: CalendarClock,
-      path: '/monthly',
-    },
-    {
-      label: 'السواقين والمشغلين',
-      icon: UserRound,
-      path: '/drivers',
-    },
-    {
-      label: 'التقارير',
-      icon: FileBarChart,
-      path: '/reports',
-    },
-    {
-      label: 'الفواتير',
-      icon: Receipt,
-      path: '/invoices',
-    },
-    {
-      label: 'حساب اليوم',
-      icon: Calculator,
-      path: '/daily-calculator',
-    },
-    {
-      label: 'النسخ الاحتياطي',
-      icon: DatabaseBackup,
-      path: '/backup',
-    },
-    {
-      label: 'الإعدادات',
-      icon: Settings,
-      path: '/settings',
-    },
-    {
-      label: 'حول التطبيق',
-      icon: Info,
-      path: '/about',
-    },
+    {label:'الرئيسية',icon:Home,path:'/'},
+    {label:'جميع الأقسام',icon:LayoutGrid,path:'/?tools=1'},
+    {label:'المعدات',icon:Truck,path:'/equipment'},
+    {label:'السائقون والمشغلون',icon:UserRound,path:'/drivers'},
+    {label:'العملاء',icon:Users,path:'/customers'},
+    {label:'الحسابات والتقارير',icon:FileBarChart,path:'/reports'},
+    {label:'الإعدادات',icon:Settings,path:'/settings'},
   ];
 
   const goTo = (path: string) => {
@@ -108,9 +56,8 @@ export function AppLayout({
   };
 
   const isActive = (path: string) => {
-    if (path === '/') {
-      return location.pathname === '/';
-    }
+    if (path === '/?tools=1') return location.pathname==='/'&&new URLSearchParams(location.search).get('tools')==='1';
+    if (path === '/') return location.pathname==='/'&&new URLSearchParams(location.search).get('tools')!=='1';
 
     return (location.pathname===path||location.pathname.startsWith(path+'/'));
   };
@@ -413,6 +360,7 @@ export function AppLayout({
                 </div>
               </div>
 
+              <p className="text-xs text-slate-400 mb-3">روابط أساسية · بقية الأدوات في جميع الأقسام</p>
               {/* عناصر القائمة */}
               <div className="space-y-2">
 
