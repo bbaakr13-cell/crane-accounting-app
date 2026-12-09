@@ -1,3 +1,4 @@
+import { BakrBottomNav } from '@/components/layout/BakrBottomNav';
 import { useDriverRecords } from '@/lib/useDriverRecords';
 import React, {
   useEffect,
@@ -1369,7 +1370,7 @@ export function DriversPage() {
 
   if(!driversReady)return <div dir="rtl" style={{minHeight:'100vh',background:'#071320',color:'#f8fafc',padding:24}}><h2>حسابات السائقين</h2><p role={driversError?'alert':'status'}>{driversError||'جاري تحميل بيانات السائقين…'}</p><button style={button} onClick={()=>window.history.back()}>رجوع</button></div>;
   return (
-    <div dir="rtl" style={{minHeight:'100vh',background:'linear-gradient(180deg,#071320,#020915)',color:'#f8fafc',padding:'18px 13px 100px',fontFamily:'Tahoma,Arial,sans-serif'}}>
+    <div dir="rtl" style={{minHeight:'100vh',background:'linear-gradient(180deg,#071320,#020915)',color:'#f8fafc',padding:'18px 13px calc(env(safe-area-inset-bottom,0px) + 108px)',fontFamily:'Tahoma,Arial,sans-serif',boxSizing:'border-box'}}>
       <div style={{maxWidth:980,margin:'0 auto'}}>
         {driversError?<p role="alert" style={{...panel,color:'#fda4af'}}>{driversError}</p>:driversPending>0?<p role="status" style={{color:'#e9c777'}}>جاري حفظ تعديلات السائقين…</p>:null}
         <header style={{...panel,marginBottom:14,background:'linear-gradient(125deg,#163859,#071827)',border:'1px solid #a98449',padding:'19px 17px'}}>
@@ -1530,6 +1531,7 @@ export function DriversPage() {
           </section>
         </div>;
       })()}
+      <BakrBottomNav/>
     </div>
   );
 }
