@@ -1,3 +1,4 @@
+import { readActiveDrivers } from '@/lib/driverStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Wallet, Plus, Trash2, Pencil, Save, X, Fuel, Wrench, UserRound,
@@ -12,7 +13,6 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
 
 const EXPENSE_STORAGE_KEY = 'crane_accounting_driver_equipment_expenses_v1';
-const DRIVER_STORAGE_KEY = 'crane_drivers_v1';
 
 type RelationType = 'general' | 'equipment' | 'driver';
 type PaymentMethod = 'كاش' | 'تحويل' | 'بطاقة';
@@ -56,15 +56,9 @@ function loadExpenses(): ExpenseRecord[] {
     return Array.isArray(parsed) ? parsed : [];
   } catch { return []; }
 }
-function loadDrivers(): DriverRecord[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(DRIVER_STORAGE_KEY) || '[]');
-    if (!Array.isArray(parsed)) return [];
-    return parsed.map((x:any,i:number)=>({
-      id: x?.id ?? i+1,
-      name: String(x?.name || x?.driverName || `سائق ${i+1}`)
-    }));
-  } catch { return []; }
+async function loadDrivers():Promise<DriverRecord[]> {
+  const parsed=await readActiveDrivers<any>();
+  return parsed.map((x:any,i:number)=>({id:x.id,name:String(x.name||x.driverName||`سائق ${i+1}`)}));
 }
 function categoryIcon(category:string) {
   if (category.includes('ديزل') || category.includes('بترول')) return Fuel;
@@ -109,13 +103,16 @@ export function ExpensesPage() {
   const [receiptImage,setReceiptImage] = useState('');
 
   useEffect(()=>{
-    const reload = () => { setExpenses(loadExpenses()); setDrivers(loadDrivers()); };
+    let live=true;let generation=0;
+    const reload = () => { setExpenses(loadExpenses()); const n=++generation;void loadDrivers().then(rows=>{if(live&&n===generation)setDrivers(rows);}).catch(e=>{console.error('تعذر تحميل السائقين',e);if(live&&n===generation)setDrivers([]);}); };
     reload();
     fetchEquipment().then(setEquipmentList).catch(()=>setEquipmentList([]));
     window.addEventListener('storage',reload);
     window.addEventListener('focus',reload);
     window.addEventListener('driver-equipment-expenses-updated',reload);
+    window.addEventListener('bakr-pro-drivers-updated',reload);
     return ()=>{
+      live=false;window.removeEventListener('bakr-pro-drivers-updated',reload);
       window.removeEventListener('storage',reload);
       window.removeEventListener('focus',reload);
       window.removeEventListener('driver-equipment-expenses-updated',reload);
@@ -138,7 +135,7 @@ export function ExpensesPage() {
     if (!date) return alert('اختر التاريخ');
     if (numericAmount <= 0) return alert('اكتب مبلغ المصروف');
     if (relationType === 'equipment' && !equipmentId) return alert('اختر الكرين / المعدة');
-    if (relationType === 'driver' && !driverId) return alert('اختر السائق / المشغل');
+    if (relationType === 'driver' && !drivers.some(d=>String(d.id)===String(driverId))) return alert('اختر السائق / المشغل');
     const selectedEquipment = equipmentList.find(x=>String(x.id)===String(equipmentId));
     const selectedDriver = drivers.find(x=>String(x.id)===String(driverId));
     const stamp = new Date().toISOString();
