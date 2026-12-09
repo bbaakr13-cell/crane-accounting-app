@@ -103,9 +103,17 @@ jobs:
       - name: Build web app
         working-directory: ${{ steps.project.outputs.dir }}
         env:
+          VITE_BAKR_TEST_BUILD: ${{ github.run_number }}
           VITE_RECOVERY_SUPABASE_URL: http://127.0.0.1:9
           VITE_RECOVERY_SUPABASE_KEY: storage-test-only
         run: npm run build
+
+      - name: Verify storage manager is in built web bundle
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: |
+          grep -rlF --include='*.js' 'STORAGE-MANAGER-V2' dist/assets
+          grep -rlF --include='*.js' '/storage-manager' dist/assets
+          grep -rlF --include='*.js' 'إدارة مساحة التخزين' dist/assets
 
       - name: Verify Capacitor version
         working-directory: ${{ steps.project.outputs.dir }}
@@ -254,11 +262,20 @@ jobs:
           AAPT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt"
           "$AAPT" dump badging "$APK" > apk-badging.txt
           grep -F "package: name='com.crane.accounting.storagetest'" apk-badging.txt
+          python - "$APK" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              files = [n for n in z.namelist() if n.startswith('assets/public/assets/') and n.endswith('.js')]
+              assert files, 'No packaged web JS'
+              assert any(b'STORAGE-MANAGER-V2' in z.read(n) for n in files), 'Storage manager build marker missing from APK'
+              assert any(b'/storage-manager' in z.read(n) for n in files), 'Storage manager route missing from APK'
+          print('Verified storage manager marker and route in packaged APK')
+          PY
           cp "$APK" app/build/outputs/apk/debug/BAKR-PRO-TEST.apk
 
       - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
-          name: BAKR-PRO-STORAGE-TEST
+          name: BAKR-PRO-STORAGE-TEST-${{ github.run_number }}
           path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/debug/BAKR-PRO-TEST.apk
           if-no-files-found: error
