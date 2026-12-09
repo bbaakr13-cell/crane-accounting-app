@@ -116,7 +116,7 @@ export function EquipmentDocumentsPage(){
   },[]);
   const selected=useMemo(()=>items.find(x=>x.id===selectedId)||null,[items,selectedId]);
   const persist=(next:EquipmentFile[]):boolean=>{
-    if(!loadedRef.current||failedRef.current)return false;
+    if(!loadedRef.current||failedRef.current||deletingRef.current)return false;
     if(!USE_EQUIPMENT_DOCUMENT_IDB){
       try{localStorage.setItem(STORAGE_KEY,JSON.stringify(next));itemsRef.current=next;setItems(next);return true;}
       catch(e){setStorageError('لم يُحفظ التعديل: '+String(e));return false;}
@@ -136,6 +136,26 @@ export function EquipmentDocumentsPage(){
     }).finally(()=>{pendingRef.current--;setPending(pendingRef.current);});
     return true;
   };
+  const deletingRef=useRef(false);
+  async function removeEquipment(id:string){
+    if(deletingRef.current||failedRef.current||!loadedRef.current)return;
+    if(!USE_EQUIPMENT_DOCUMENT_IDB){
+      if(persist(itemsRef.current.filter(x=>x.id!==id))){setSelectedId(null);setScreen('center');}
+      return;
+    }
+    deletingRef.current=true;
+    setBusy(true);
+    try{
+      await queueRef.current;
+      if(failedRef.current)throw new Error('توجد تعديلات غير محفوظة');
+      const result=await store().removeToTrash(id,revisionRef.current);
+      revisionRef.current=result.state.revision;
+      const rows=result.state.rows.map(normalize);
+      itemsRef.current=rows;setItems(rows);setSelectedId(null);setScreen('center');
+      window.dispatchEvent(new Event('bakr-pro-recycle-bin-updated'));
+    }catch(e){setStorageError('لم تُنقل المعدة إلى السلة: '+String(e));}
+    finally{deletingRef.current=false;setBusy(false);}
+  }
   async function confirmSaved(){
     await queueRef.current;
     if(failedRef.current||!loadedRef.current){alert('لم تكتمل عملية الحفظ؛ راجع التنبيه.');return;}
@@ -294,7 +314,7 @@ export function EquipmentDocumentsPage(){
     </Card>
 
     <div className="grid grid-cols-2 gap-3 mt-5"><button disabled={pending>0} onClick={()=>void confirmSaved()} className="h-14 rounded-2xl bg-slate-800 border border-white/10 text-white font-black flex items-center justify-center gap-2"><Save className="w-5 h-5"/>حفظ</button><button disabled={busy} onClick={pdf} className="h-14 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-500 text-black font-black flex items-center justify-center gap-2"><FileDown className="w-5 h-5"/>{busy?'جاري التجهيز...':'تجهيز PDF'}</button></div>
-    <button onClick={()=>{if(window.confirm(`حذف ${selected.name||'هذه المعدة'}؟`)){if(USE_EQUIPMENT_DOCUMENT_IDB){alert('حذف المعدة مؤجل حتى اكتمال ربط سلة المحذوفات.');return;}if(persist(itemsRef.current.filter(x=>x.id!==selected.id))){setSelectedId(null);setScreen('center')}}}} className="w-full h-12 mt-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 font-black flex items-center justify-center gap-2"><Trash2 className="w-5 h-5"/>حذف المعدة</button>
+    <button disabled={busy||pending>0} onClick={()=>{if(window.confirm(`نقل ${selected.name||'هذه المعدة'} إلى سلة المحذوفات؟`))void removeEquipment(selected.id);}} className="w-full h-12 mt-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 font-black flex items-center justify-center gap-2"><Trash2 className="w-5 h-5"/>حذف المعدة</button>
   </div></AppLayout>;
 }
 
