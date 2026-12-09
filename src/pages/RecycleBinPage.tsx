@@ -1,3 +1,4 @@
+import { USE_DRIVER_IDB, DRIVER_KEY, createDriverStore, validateDriverRows } from '@/lib/driverStore';
 import { USE_EQUIPMENT_DOCUMENT_IDB, DOCUMENTS_KEY, createEquipmentDocumentStore, validateDocumentRows } from '@/lib/equipmentDocumentStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -18,7 +19,7 @@ import {
 } from '@/lib/recycleBin';
 
 export function RecycleBinPage() {
-  type Entry=RecycleBinItem & {documentTrash?:true};
+  type Entry=RecycleBinItem & {documentTrash?:true;driverTrash?:true};
   const [items, setItems] = useState<Entry[]>([]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -29,13 +30,17 @@ export function RecycleBinPage() {
   async function loadItems() {
     const current=++generation.current;
     const legacy=readRecycleBin();
-    try{
-      const documents=USE_EQUIPMENT_DOCUMENT_IDB?await createEquipmentDocumentStore().listTrash():[];
-      if(current===generation.current){
-        setItems([...legacy,...documents.map(entry=>({...entry,documentTrash:true as const}))].sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)));
-        setError('');
-      }
-    }catch(e){if(current===generation.current){setItems(legacy);setError('تعذر قراءة محذوفات المعدات: '+String(e));}}
+    const entries:Entry[]=[...legacy],errors:string[]=[];
+    if(USE_EQUIPMENT_DOCUMENT_IDB){
+      try{const documents=await createEquipmentDocumentStore().listTrash();entries.push(...documents.map(entry=>({...entry,documentTrash:true as const})));}catch(e){errors.push('تعذر قراءة محذوفات المعدات: '+String(e));}
+    }
+    if(USE_DRIVER_IDB){
+      try{
+        const state=await createDriverStore().load();
+        entries.push(...state.trash.map(entry=>({...entry,driverTrash:true as const,entityType:'السائقون',title:String(entry.payload.name||'سائق'),subtitle:String(entry.payload.equipment||''),sourceStorageKey:DRIVER_KEY})));
+      }catch(e){errors.push('تعذر قراءة محذوفات السائقين: '+String(e));}
+    }
+    if(current===generation.current){setItems(entries.sort((a,b)=>b.deletedAt.localeCompare(a.deletedAt)));setError(errors.join(' — '));}
   }
   async function act(fn:()=>Promise<void>){
     if(lock.current)return;lock.current=true;setBusy(true);
@@ -93,7 +98,20 @@ export function RecycleBinPage() {
 
   function handleRestore(item:Entry){
     void act(async()=>{
-      if(item.documentTrash){await createEquipmentDocumentStore().restoreTrash(item.id);}
+      if(item.driverTrash){
+        await createDriverStore().restoreTrash(item.id);
+        window.dispatchEvent(new Event('bakr-pro-drivers-updated'));
+      }else if(USE_DRIVER_IDB&&item.sourceStorageKey===DRIVER_KEY){
+        const store=createDriverStore(),state=await store.load(),[row]=validateDriverRows([item.payload]);
+        const existing=state.rows.find(r=>String(r.id)===String(row.id));
+        if(existing&&JSON.stringify(existing)!==JSON.stringify(row))throw new Error('يوجد سائق بنفس المعرف ومحتوى مختلف؛ لم يستبدل.');
+        if(!existing){
+          const rows=[...state.rows];rows.splice(Math.max(0,Math.min(item.originalIndex??rows.length,rows.length)),0,row);
+          await store.save(rows,state.revision);
+        }
+        deleteRecycleItemPermanently(item.id);
+        window.dispatchEvent(new Event('bakr-pro-drivers-updated'));
+      }else if(item.documentTrash){await createEquipmentDocumentStore().restoreTrash(item.id);}
       else if(USE_EQUIPMENT_DOCUMENT_IDB&&item.sourceStorageKey===DOCUMENTS_KEY){
         const store=createEquipmentDocumentStore(),state=await store.load();
         const [row]=validateDocumentRows([item.payload]);
@@ -115,7 +133,8 @@ export function RecycleBinPage() {
   function handlePermanentDelete(item:Entry){
     if(!window.confirm('حذف '+item.title+' نهائيًا؟ لن يمكن استعادته بعد ذلك.'))return;
     void act(async()=>{
-      if(item.documentTrash)await createEquipmentDocumentStore().deleteTrash(item.id);
+      if(item.driverTrash)await createDriverStore().deleteTrash(item.id);
+      else if(item.documentTrash)await createEquipmentDocumentStore().deleteTrash(item.id);
       else deleteRecycleItemPermanently(item.id);
     });
   }
@@ -125,7 +144,8 @@ export function RecycleBinPage() {
     void act(async()=>{
       // Only delete entries visible at confirmation; do not erase newly archived rows.
       for(const item of items){
-        if(item.documentTrash)await createEquipmentDocumentStore().deleteTrash(item.id);
+        if(item.driverTrash)await createDriverStore().deleteTrash(item.id);
+      else if(item.documentTrash)await createEquipmentDocumentStore().deleteTrash(item.id);
         else deleteRecycleItemPermanently(item.id);
       }
     });
@@ -305,7 +325,7 @@ export function RecycleBinPage() {
           >
             {filteredItems.map((item) => (
               <div
-                key={(item.documentTrash?'idb:':'legacy:')+item.id}
+                key={(item.driverTrash?'driver:':item.documentTrash?'idb:':'legacy:')+item.id}
                 style={{
                   borderRadius: 18,
                   padding: 15,
