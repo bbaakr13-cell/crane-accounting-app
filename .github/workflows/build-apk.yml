@@ -116,6 +116,7 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         env:
           VITE_BAKR_FILES_TEST: "1"
+          VITE_BAKR_DOCUMENT_TEST: "1"
           VITE_BAKR_TEST_BUILD: ${{ github.run_number }}
           VITE_RECOVERY_SUPABASE_URL: http://127.0.0.1:9
           VITE_RECOVERY_SUPABASE_KEY: storage-test-only
