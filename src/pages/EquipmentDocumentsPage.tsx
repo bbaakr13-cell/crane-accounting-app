@@ -1,3 +1,4 @@
+import { USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore } from '@/lib/equipmentDocumentStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -82,14 +83,76 @@ export function EquipmentDocumentsPage(){
   const [query,setQuery]=useState('');
   const [busy,setBusy]=useState(false);
 
-  useEffect(()=>{try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){const a=JSON.parse(raw);if(Array.isArray(a))setItems(a.map(normalize));}}catch(e){console.error(e)}},[]);
+  const itemsRef=useRef<EquipmentFile[]>([]);
+  const revisionRef=useRef(0);
+  const queueRef=useRef<Promise<void>>(Promise.resolve());
+  const failedRef=useRef(false);
+  const loadedRef=useRef(false);
+  const pendingRef=useRef(0);
+  const [loadReady,setLoadReady]=useState(false);
+  const [pending,setPending]=useState(0);
+  const [storageError,setStorageError]=useState('');
+  const storeRef=useRef<ReturnType<typeof createEquipmentDocumentStore>|null>(null);
+  function store(){return storeRef.current??(storeRef.current=createEquipmentDocumentStore());}
+  useEffect(()=>{
+    let alive=true;
+    void (async()=>{
+      try{
+        let rows:EquipmentFile[];
+        if(USE_EQUIPMENT_DOCUMENT_IDB){
+          const state=await store().load();
+          revisionRef.current=state.revision;
+          rows=state.rows.map(normalize);
+        }else{
+          const raw=localStorage.getItem(STORAGE_KEY);
+          const a=raw===null?[]:JSON.parse(raw);
+          if(!Array.isArray(a))throw new Error('صيغة المستندات غير صالحة');
+          rows=a.map(normalize);
+        }
+        if(alive){itemsRef.current=rows;setItems(rows);loadedRef.current=true;setLoadReady(true);}
+      }catch(e){if(alive)setStorageError('تعذرت قراءة المستندات؛ لم يتم تعديل البيانات: '+String(e));}
+    })();
+    return()=>{alive=false;};
+  },[]);
   const selected=useMemo(()=>items.find(x=>x.id===selectedId)||null,[items,selectedId]);
-  const persist=(next:EquipmentFile[])=>{setItems(next);localStorage.setItem(STORAGE_KEY,JSON.stringify(next));};
-  const update=(fn:(x:EquipmentFile)=>EquipmentFile)=>{if(selected)persist(items.map(x=>x.id===selected.id?fn(x):x));};
+  const persist=(next:EquipmentFile[]):boolean=>{
+    if(!loadedRef.current||failedRef.current)return false;
+    if(!USE_EQUIPMENT_DOCUMENT_IDB){
+      try{localStorage.setItem(STORAGE_KEY,JSON.stringify(next));itemsRef.current=next;setItems(next);return true;}
+      catch(e){setStorageError('لم يُحفظ التعديل: '+String(e));return false;}
+    }
+    const snapshot=structuredClone(next);
+    itemsRef.current=next;setItems(next);
+    pendingRef.current++;setPending(pendingRef.current);
+    queueRef.current=queueRef.current.then(async()=>{
+      if(failedRef.current)return;
+      try{
+        const saved=await store().save(snapshot,revisionRef.current);
+        revisionRef.current=saved.revision;
+      }catch(e){
+        failedRef.current=true;
+        setStorageError('تعذر حفظ بعض التعديلات. لا تغلق الصفحة قبل مراجعة الحالة: '+String(e));
+      }
+    }).finally(()=>{pendingRef.current--;setPending(pendingRef.current);});
+    return true;
+  };
+  async function confirmSaved(){
+    await queueRef.current;
+    if(failedRef.current||!loadedRef.current){alert('لم تكتمل عملية الحفظ؛ راجع التنبيه.');return;}
+    if(!USE_EQUIPMENT_DOCUMENT_IDB&&!persist(itemsRef.current))return;
+    alert('تم الحفظ');
+  }
+  function leave(action:()=>void){
+    if(pendingRef.current){alert('جاري حفظ المستندات، حاول بعد اكتمال الحفظ.');return;}
+    if(failedRef.current&&!window.confirm('توجد تعديلات غير محفوظة. هل تريد الخروج دون حفظها؟'))return;
+    action();
+  }
+  const storageNotice=storageError?<p role="alert" className="p-3 mb-3 rounded-xl bg-red-500/10 text-red-300 text-sm">{storageError}</p>:pending>0?<p role="status" className="p-2 text-amber-300 text-xs">جاري حفظ المستندات…</p>:USE_EQUIPMENT_DOCUMENT_IDB?<p className="text-emerald-300 text-xs mb-3">التخزين الجديد · محفوظ</p>:null;
+  const update=(fn:(x:EquipmentFile)=>EquipmentFile)=>{if(selected)persist(itemsRef.current.map(x=>x.id===selected.id?fn(x):x));};
   const field=(k:keyof EquipmentFile,v:any)=>update(x=>({...x,[k]:v}));
   const doc=(k:'registration'|'craneTuv'|'insurance',f:keyof DocumentInfo,v:any)=>update(x=>({...x,[k]:{...x[k],[f]:v}}));
   const driver=(f:keyof DriverInfo,v:any)=>update(x=>({...x,driver:{...x.driver,[f]:v}}));
-  const add=()=>{const e=createEquipment();persist([e,...items]);setSelectedId(e.id);setScreen('file');};
+  const add=()=>{const e=createEquipment();if(persist([e,...itemsRef.current])){setSelectedId(e.id);setScreen('file');}};
 
   const global=useMemo(()=>{
     const a:{key:string}[]=[];
@@ -97,10 +160,12 @@ export function EquipmentDocumentsPage(){
     return {valid:a.filter(x=>x.key==='valid').length,soon:a.filter(x=>x.key==='soon').length,expired:a.filter(x=>x.key==='expired').length};
   },[items]);
 
+  if(!loadReady)return <AppLayout><div dir="rtl" className="p-4">{storageNotice||<p className="text-white">جاري قراءة المستندات…</p>}<button className="text-amber-300" onClick={()=>navigate(-1)}>رجوع</button></div></AppLayout>;
   if(screen==='center'){
     const list=items.filter(e=>`${e.name} ${e.brand} ${e.capacity} ${e.driver.name}`.toLowerCase().includes(query.toLowerCase()));
     return <AppLayout><div dir="rtl" className="pb-24">
-      <Header title="مركز المستندات" sub="BAAKR PRO • إدارة ملفات الكرينات والمشغلين" back={()=>navigate(-1)} add={add}/>
+      <Header title="مركز المستندات" sub="BAAKR PRO • إدارة ملفات الكرينات والمشغلين" back={()=>leave(()=>navigate(-1))} add={add}/>
+      {storageNotice}
       <div className="grid grid-cols-3 gap-2 mb-4">
         <Summary n={global.valid} label="سارية" c="emerald"/><Summary n={global.soon} label="قريبة" c="amber"/><Summary n={global.expired} label="منتهية" c="red"/>
       </div>
@@ -193,7 +258,8 @@ export function EquipmentDocumentsPage(){
   }
 
   return <AppLayout><div dir="rtl" className="pb-24">
-    <Header title="المحفظة الرقمية" sub="ملف الكرين والمشغل" back={()=>setScreen('center')}/>
+    <Header title="المحفظة الرقمية" sub="ملف الكرين والمشغل" back={()=>leave(()=>setScreen('center'))}/>
+    {storageNotice}
     <section className="mb-4 overflow-hidden rounded-[28px] border border-white/10 bg-[#0b1524]">
       <div className="relative h-48 bg-gradient-to-br from-[#10213b] to-[#07111d]">
         {selected.image?.dataUrl?<img src={selected.image.dataUrl} className="w-full h-full object-cover" alt="crane"/>:<div className="h-full flex items-center justify-center"><Wrench className="w-16 h-16 text-slate-700"/></div>}
@@ -227,8 +293,8 @@ export function EquipmentDocumentsPage(){
       <button onClick={()=>update(x=>({...x,extraDocuments:[...x.extraDocuments,emptyDoc('مستند إضافي')]}))} className="w-full h-12 rounded-2xl border border-dashed border-blue-500/30 bg-blue-500/5 text-blue-400 font-black flex items-center justify-center gap-2"><Plus className="w-5 h-5"/>إضافة مستند جديد</button>
     </Card>
 
-    <div className="grid grid-cols-2 gap-3 mt-5"><button onClick={()=>{localStorage.setItem(STORAGE_KEY,JSON.stringify(items));alert('تم الحفظ')}} className="h-14 rounded-2xl bg-slate-800 border border-white/10 text-white font-black flex items-center justify-center gap-2"><Save className="w-5 h-5"/>حفظ</button><button disabled={busy} onClick={pdf} className="h-14 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-500 text-black font-black flex items-center justify-center gap-2"><FileDown className="w-5 h-5"/>{busy?'جاري التجهيز...':'تجهيز PDF'}</button></div>
-    <button onClick={()=>{if(window.confirm(`حذف ${selected.name||'هذه المعدة'}؟`)){persist(items.filter(x=>x.id!==selected.id));setSelectedId(null);setScreen('center')}}} className="w-full h-12 mt-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 font-black flex items-center justify-center gap-2"><Trash2 className="w-5 h-5"/>حذف المعدة</button>
+    <div className="grid grid-cols-2 gap-3 mt-5"><button disabled={pending>0} onClick={()=>void confirmSaved()} className="h-14 rounded-2xl bg-slate-800 border border-white/10 text-white font-black flex items-center justify-center gap-2"><Save className="w-5 h-5"/>حفظ</button><button disabled={busy} onClick={pdf} className="h-14 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-500 text-black font-black flex items-center justify-center gap-2"><FileDown className="w-5 h-5"/>{busy?'جاري التجهيز...':'تجهيز PDF'}</button></div>
+    <button onClick={()=>{if(window.confirm(`حذف ${selected.name||'هذه المعدة'}؟`)){if(USE_EQUIPMENT_DOCUMENT_IDB){alert('حذف المعدة مؤجل حتى اكتمال ربط سلة المحذوفات.');return;}if(persist(itemsRef.current.filter(x=>x.id!==selected.id))){setSelectedId(null);setScreen('center')}}}} className="w-full h-12 mt-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 font-black flex items-center justify-center gap-2"><Trash2 className="w-5 h-5"/>حذف المعدة</button>
   </div></AppLayout>;
 }
 
