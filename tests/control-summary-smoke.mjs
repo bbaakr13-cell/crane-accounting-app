@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {summarizeWork,summarizeTrips,summarizeFleet,localDay} from './controlSummary.ts';
+const day='2026-12-09';
+const work=summarizeWork([{date:day,work_amount:2000,remaining_amount:500},{date:'2026-12-08',work_amount:1000,remaining_amount:800},{date:day,work_amount:100,remaining_amount:-20}],[{date:day,amount:300},{date:'2026-12-08',amount:50}],[{date:day,amount:700}],day);
+assert.deepEqual(work,{receivables:1300,jobValue:2100,expense:300,payments:700,jobs:2});
+assert.deepEqual(summarizeTrips([{date:day,mode:'trip',price:1000,paid:600,expenseAmount:100},{date:day,mode:'daily',price:1500,paid:0,expenseAmount:0},{date:'2026-12-08',mode:'trip',price:900,paid:900,expenseAmount:20}],day),{trips:1,days:1,value:2500,received:600,expense:100});
+assert.deepEqual(summarizeFleet([{status:'active'},{status:'idle'},{status:'maintenance'},{status:'unknown'}]),{total:4,active:1,idle:1,maintenance:1,unknown:1});
+assert.throws(()=>summarizeWork([{date:day,work_amount:NaN,remaining_amount:0}],[],[],day));
+assert.equal(localDay(new Date(2026,11,9,23,59)),'2026-12-09');
+console.log('Control summary smoke tests passed');
