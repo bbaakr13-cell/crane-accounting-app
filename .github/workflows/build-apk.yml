@@ -92,6 +92,7 @@ jobs:
           cp src/lib/supabase.ts "$RUNNER_TEMP/bakr-storage-test/"
           cd "$RUNNER_TEMP/bakr-storage-test"
           npm init -y
+          npm pkg set type=module
           npm install --no-save fake-indexeddb@6.2.4
           node --experimental-strip-types storage-smoke.mjs
 
