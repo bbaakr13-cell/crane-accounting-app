@@ -1114,6 +1114,7 @@ export function SettingsPage() {
             nav('/')
           }
         />
+      <button type="button" onClick={() => nav('/storage-manager')} style={{width:'100%',padding:16,margin:'12px 0',border:'1px solid #c99c52',borderRadius:14,background:'#143550',color:'#f5d38c',fontWeight:700}}>إدارة مساحة التخزين</button>
       </AppLayout>
     );
   }
