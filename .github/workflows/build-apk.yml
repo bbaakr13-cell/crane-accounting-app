@@ -103,6 +103,7 @@ jobs:
       - name: Build web app
         working-directory: ${{ steps.project.outputs.dir }}
         env:
+          VITE_BAKR_FILES_TEST: "1"
           VITE_BAKR_TEST_BUILD: ${{ github.run_number }}
           VITE_RECOVERY_SUPABASE_URL: http://127.0.0.1:9
           VITE_RECOVERY_SUPABASE_KEY: storage-test-only
@@ -127,8 +128,8 @@ jobs:
 
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.crane.accounting.storagetest",
-            "appName": "BAKR PRO TEST",
+            "appId": "com.crane.accounting.storagefiles",
+            "appName": "BAKR FILES TEST",
             "webDir": "dist",
             "plugins": {
               "SocialLogin": {
@@ -152,11 +153,26 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Set native version number for file test
+        working-directory: ${{ steps.project.outputs.dir }}/android
+        run: |
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          path = Path('app/build.gradle')
+          source = path.read_text()
+          number = os.environ['GITHUB_RUN_NUMBER']
+          source, a = re.subn(r'(?m)^(\s*versionCode\s+)\d+', lambda m: m[1] + number, source)
+          source, b = re.subn(r'(?m)^(\s*versionName\s+)[^\n]+', lambda m: m[1] + '"' + 'files-' + number + '"', source)
+          assert a == 1 and b == 1, 'Native version fields not found'
+          path.write_text(source)
+          PY
+
       - name: Configure Google Social Login MainActivity
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          cat > android/app/src/main/java/com/crane/accounting/storagetest/MainActivity.java <<'EOF'
-          package com.crane.accounting.storagetest;
+          cat > android/app/src/main/java/com/crane/accounting/storagefiles/MainActivity.java <<'EOF'
+          package com.crane.accounting.storagefiles;
 
           import android.content.Intent;
           import android.util.Log;
@@ -261,21 +277,30 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           AAPT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt"
           "$AAPT" dump badging "$APK" > apk-badging.txt
-          grep -F "package: name='com.crane.accounting.storagetest'" apk-badging.txt
+          grep -F "package: name='com.crane.accounting.storagefiles'" apk-badging.txt
+          grep -F "versionCode='${GITHUB_RUN_NUMBER}'" apk-badging.txt
+          grep -F "application-label:'BAKR FILES TEST'" apk-badging.txt
           python - "$APK" <<'PY'
-          import sys, zipfile
+          import sys, zipfile, re, posixpath
           with zipfile.ZipFile(sys.argv[1]) as z:
               files = [n for n in z.namelist() if n.startswith('assets/public/assets/') and n.endswith('.js')]
               assert files, 'No packaged web JS'
+              html = z.read('assets/public/index.html').decode()
+              entry = re.search(r'<script[^>]+src="([^"]+\.js)"', html)
+              assert entry, 'Missing entry script in APK index.html'
+              path = posixpath.normpath('assets/public/' + entry[1].lstrip('/'))
+              bundle = z.read(path)
+              assert b'STORAGE-MANAGER-V2' in bundle and b'BAKR FILES TEST' in bundle, 'Current entry script missing file test UI'
+              assert b'/storage-manager' in bundle, 'Current entry script missing route'
               assert any(b'STORAGE-MANAGER-V2' in z.read(n) for n in files), 'Storage manager build marker missing from APK'
               assert any(b'/storage-manager' in z.read(n) for n in files), 'Storage manager route missing from APK'
           print('Verified storage manager marker and route in packaged APK')
           PY
-          cp "$APK" app/build/outputs/apk/debug/BAKR-PRO-TEST.apk
+          cp "$APK" app/build/outputs/apk/debug/BAKR-FILES-TEST-${{ github.run_number }}.apk
 
       - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
-          name: BAKR-PRO-STORAGE-TEST-${{ github.run_number }}
-          path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/debug/BAKR-PRO-TEST.apk
+          name: BAKR-FILES-TEST-${{ github.run_number }}
+          path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/debug/BAKR-FILES-TEST-${{ github.run_number }}.apk
           if-no-files-found: error
