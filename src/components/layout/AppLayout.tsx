@@ -134,12 +134,7 @@ export function AppLayout({
                         '0 0 0 1px rgba(255,255,255,0.025), 0 8px 24px rgba(245,158,11,0.17)',
                     }}
                   >
-                    <img
-                      src="/baakr-pro-logo.png"
-                      alt="BAAKR PRO"
-                      className="w-full h-full object-cover"
-                      draggable={false}
-                    />
+                    <svg viewBox="0 0 64 64" className="w-full h-full p-1" aria-label="BAKR PRO" role="img"><defs><linearGradient id="bakrGold" x2="1" y2="1"><stop stopColor="#fff0b0"/><stop offset="1" stopColor="#c58a26"/></linearGradient></defs><path d="M9 49V13h16c12 0 16 13 7 18 12 5 8 18-4 18H9zm8-29v9h9c6 0 6-9 0-9zm0 16v6h11c5 0 5-6 0-6z" fill="url(#bakrGold)"/><path d="M39 12h15v19l-5 5v5c0 8-12 8-12 0" fill="none" stroke="#eac56b" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   </div>
 
                   <div className="min-w-0">
@@ -321,12 +316,7 @@ export function AppLayout({
                           '0 8px 24px rgba(245,158,11,0.16)',
                       }}
                     >
-                      <img
-                        src="/baakr-pro-logo.png"
-                        alt="BAAKR PRO"
-                        className="w-full h-full object-cover"
-                        draggable={false}
-                      />
+                      <svg viewBox="0 0 64 64" className="w-full h-full p-1" aria-label="BAKR PRO" role="img"><defs><linearGradient id="bakrGold" x2="1" y2="1"><stop stopColor="#fff0b0"/><stop offset="1" stopColor="#c58a26"/></linearGradient></defs><path d="M9 49V13h16c12 0 16 13 7 18 12 5 8 18-4 18H9zm8-29v9h9c6 0 6-9 0-9zm0 16v6h11c5 0 5-6 0-6z" fill="url(#bakrGold)"/><path d="M39 12h15v19l-5 5v5c0 8-12 8-12 0" fill="none" stroke="#eac56b" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/></svg>
                     </div>
 
                     <div>
