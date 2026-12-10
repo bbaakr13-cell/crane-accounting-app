@@ -134,7 +134,7 @@ jobs:
           grep -rlF --include='*.js' '/storage-manager' dist/assets
           grep -rlF --include='*.js' 'إدارة مساحة التخزين' dist/assets
           grep -rlF --include='*.js' 'مختبر نقل بيانات السائقين' dist/assets
-          grep -rlF --include='*.js' 'HOME-GRID-6-8-EDGE' dist/assets
+          grep -rlF --include='*.js' 'HOME-GRID-6-8-GOLD' dist/assets
           grep -rlF --include='*.js' 'BAKR CONTROL' dist/assets
           grep -rlF --include='*.js' 'حفظ تقرير إنهاء اليوم PDF' dist/assets
 
