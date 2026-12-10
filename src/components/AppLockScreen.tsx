@@ -1,4 +1,6 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, useRef, type CSSProperties, type ReactNode } from 'react';
+import { authenticateBiometric,biometricEntryEnabled } from '@/lib/biometricLock';
+import { Fingerprint } from 'lucide-react';
 import {
   Delete,
   ShieldCheck,
@@ -40,6 +42,9 @@ export function AppLockScreen({
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
+  const checkingRef=useRef(false);
+  const recoveryReady=import.meta.env.VITE_BAKR_FILES_TEST!=='1'&&!!import.meta.env.VITE_RECOVERY_SUPABASE_URL&&!!import.meta.env.VITE_RECOVERY_SUPABASE_KEY;
+  async function unlockBiometric(){if(checkingRef.current)return;checkingRef.current=true;setChecking(true);setError('');try{await authenticateBiometric('فتح تطبيق BAKR PRO');onUnlock();}catch{setError('تعذر التحقق بالبصمة. استخدم الرقم السري.');}finally{checkingRef.current=false;setChecking(false);}}
 
   const [recoveryStep, setRecoveryStep] =
     useState<RecoveryStep>('none');
@@ -54,7 +59,8 @@ export function AppLockScreen({
   const recoveryEmail = getRecoveryEmail();
 
   async function checkPin(value: string) {
-    if (value.length !== 4 || checking) return;
+    if (value.length !== 4 || checkingRef.current) return;
+    checkingRef.current=true;
 
     setChecking(true);
     setError('');
@@ -79,6 +85,7 @@ export function AppLockScreen({
       setError('حدث خطأ، حاول مرة أخرى');
       setPin('');
     } finally {
+      checkingRef.current=false;
       setChecking(false);
     }
   }
@@ -112,6 +119,7 @@ export function AppLockScreen({
     setNewPin('');
     setConfirmPin('');
 
+    if(!recoveryReady){setError('خدمة الاسترجاع بالبريد غير متصلة في النسخة التجريبية. استخدم الرقم السري أو البصمة إذا سبق تفعيلها.');return;}
     if (!hasRecoveryEmail()) {
       setError(
         'لم يتم تسجيل بريد للاسترجاع. افتح الإعدادات وسجل بريد الاسترجاع أولاً.'
@@ -557,6 +565,7 @@ export function AppLockScreen({
           </button>
         </div>
 
+        {biometricEntryEnabled()&&<button type="button" disabled={checking} onClick={()=>void unlockBiometric()} style={{...secondaryButtonStyle,maxWidth:290,display:'flex',alignItems:'center',justifyContent:'center',gap:9}}><Fingerprint size={23}/> فتح بالبصمة</button>}
         <button
           type="button"
           onClick={openRecovery}
