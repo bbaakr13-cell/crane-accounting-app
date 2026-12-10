@@ -48,6 +48,7 @@ import { WhatsAppMonitorPage } from '@/pages/WhatsAppMonitorPage';
 import { AppLockScreen } from '@/components/AppLockScreen';
 import { runAutomaticBackup } from '@/lib/backup';
 import { isAppLockEnabled } from '@/lib/appLock';
+import { authenticateBiometric, biometricExitEnabled, isBiometricPromptActive } from '@/lib/biometricLock';
 import { installRecycleBinAutoGuard } from '@/lib/recycleBin';
 
 function App() {
@@ -70,6 +71,7 @@ function App() {
   const [lastBackPress, setLastBackPress] = useState(0);
   const [locked, setLocked] = useState(() => isAppLockEnabled());
 
+  useEffect(()=>{const lock=()=>{if(isAppLockEnabled())setLocked(true);};window.addEventListener('bakr-lock-now',lock);return()=>window.removeEventListener('bakr-lock-now',lock);},[]);
   useEffect(() => {
     installRecycleBinAutoGuard();
   }, []);
@@ -83,7 +85,7 @@ function App() {
 
     const setup = async () => {
       listener = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-        if (!isActive && isAppLockEnabled()) {
+        if (!isActive && isAppLockEnabled() && !isBiometricPromptActive()) {
           setLocked(true);
         }
       });
@@ -107,7 +109,7 @@ function App() {
 
     const setupBackButton = async () => {
       const listener = await CapacitorApp.addListener('backButton', () => {
-        if (locked) return;
+        if (locked || isBiometricPromptActive()) return;
 
         if (location.pathname !== '/') {
           navigate(-1);
@@ -117,7 +119,9 @@ function App() {
         const now = Date.now();
 
         if (now - lastBackPress < 2000) {
-          CapacitorApp.exitApp();
+          if(isAppLockEnabled()&&biometricExitEnabled()){
+            void authenticateBiometric('تأكيد الخروج من BAKR PRO').then(()=>{setLocked(true);return CapacitorApp.exitApp();}).catch(()=>{setShowExitHint(false);setLastBackPress(0);});
+          }else{if(isAppLockEnabled())setLocked(true);void CapacitorApp.exitApp();}
           return;
         }
 
