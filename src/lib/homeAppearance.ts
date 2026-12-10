@@ -12,5 +12,9 @@ export function readHomeAppearance(){
  try{const parsed=JSON.parse(localStorage.getItem(KEY)||'{}');if(parsed&&typeof parsed==='object')raw=parsed;}catch{}
  const accent=typeof raw.accent==='string'&&Object.prototype.hasOwnProperty.call(colors,raw.accent)?raw.accent as keyof typeof colors:'gold';
  const fontScale=typeof raw.fontScale==='number'&&Number.isFinite(raw.fontScale)?Math.min(1.15,Math.max(.9,raw.fontScale)):1;
- return {accent,...colors[accent],amoled:raw.themeMode==='amoled',fontScale};
+ const backgrounds={navy:'radial-gradient(ellipse at 85% 0%,#183450 0%,#081928 33%,#030c17 90%)',black:'#000',graphite:'linear-gradient(145deg,#30343b,#101216)',teal:'linear-gradient(145deg,#123d40,#071619)',plum:'linear-gradient(145deg,#352548,#100d1b)'};
+ const background=typeof raw.homeBackground==='string'&&Object.prototype.hasOwnProperty.call(backgrounds,raw.homeBackground)?raw.homeBackground as keyof typeof backgrounds:'navy';
+ const fonts={classic:'Tahoma,Arial,sans-serif',modern:'Arial,sans-serif',system:'system-ui,sans-serif',serif:'Georgia,serif'};
+ const font=typeof raw.homeFont==='string'&&Object.prototype.hasOwnProperty.call(fonts,raw.homeFont)?raw.homeFont as keyof typeof fonts:'classic';
+ return {accent,...colors[accent],amoled:raw.themeMode==='amoled',fontScale,background:raw.themeMode==='amoled'?'#000':backgrounds[background],fontFamily:fonts[font],reduceMotion:raw.reduceMotion===true};
 }
