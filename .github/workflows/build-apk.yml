@@ -2,17 +2,13 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [storage-test]
-    paths:
-      - '.github/workflows/build-apk.yml'
 
-permissions:
-  contents: read
+  push:
+    branches:
+      - main
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/storage-test'
     runs-on: ubuntu-latest
 
     steps:
@@ -119,26 +115,9 @@ jobs:
       - name: Build web app
         working-directory: ${{ steps.project.outputs.dir }}
         env:
-          VITE_BAKR_FILES_TEST: "1"
-          VITE_BAKR_DOCUMENT_TEST: "1"
-          VITE_BAKR_DRIVER_TEST: "1"
-          VITE_BAKR_TEST_BUILD: ${{ github.run_number }}
-          VITE_RECOVERY_SUPABASE_URL: http://127.0.0.1:9
-          VITE_RECOVERY_SUPABASE_KEY: storage-test-only
+          VITE_RECOVERY_SUPABASE_URL: ${{ secrets.VITE_RECOVERY_SUPABASE_URL }}
+          VITE_RECOVERY_SUPABASE_KEY: ${{ secrets.VITE_RECOVERY_SUPABASE_KEY }}
         run: npm run build
-
-      - name: Verify storage manager is in built web bundle
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: |
-          grep -rlF --include='*.js' 'STORAGE-MANAGER-V2' dist/assets
-          grep -rlF --include='*.js' '/storage-manager' dist/assets
-          grep -rlF --include='*.js' 'إدارة مساحة التخزين' dist/assets
-          grep -rlF --include='*.js' 'مختبر نقل بيانات السائقين' dist/assets
-          grep -rlF --include='*.js' 'HOME-GRID-6-8-PREMIUM' dist/assets
-          grep -rlF --include='*.js' 'BAKR SETTINGS PRO' dist/assets
-          grep -rlF --include='*.js' 'فتح بالبصمة' dist/assets
-          grep -rlF --include='*.js' 'BAKR CONTROL' dist/assets
-          grep -rlF --include='*.js' 'حفظ تقرير إنهاء اليوم PDF' dist/assets
 
       - name: Verify Capacitor version
         working-directory: ${{ steps.project.outputs.dir }}
@@ -152,8 +131,8 @@ jobs:
 
           cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.crane.accounting.storagefiles",
-            "appName": "BAKR FILES TEST",
+            "appId": "com.crane.accounting",
+            "appName": "BAKR PRO",
             "webDir": "dist",
             "plugins": {
               "SocialLogin": {
@@ -177,7 +156,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Set native version number for file test
+      - name: Set official Android version
         working-directory: ${{ steps.project.outputs.dir }}/android
         run: |
           python - <<'PY'
@@ -187,16 +166,16 @@ jobs:
           source = path.read_text()
           number = os.environ['GITHUB_RUN_NUMBER']
           source, a = re.subn(r'(?m)^(\s*versionCode\s+)\d+', lambda m: m[1] + number, source)
-          source, b = re.subn(r'(?m)^(\s*versionName\s+)[^\n]+', lambda m: m[1] + '"' + 'files-' + number + '"', source)
-          assert a == 1 and b == 1, 'Native version fields not found'
+          source, b = re.subn(r'(?m)^(\s*versionName\s+)[^\n]+', lambda m: m[1] + '"' + number + '"', source)
+          assert a == 1 and b == 1
           path.write_text(source)
           PY
 
       - name: Configure Google Social Login MainActivity
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          cat > android/app/src/main/java/com/crane/accounting/storagefiles/MainActivity.java <<'EOF'
-          package com.crane.accounting.storagefiles;
+          cat > android/app/src/main/java/com/crane/accounting/MainActivity.java <<'EOF'
+          package com.crane.accounting;
 
           import android.content.Intent;
           import android.util.Log;
@@ -293,53 +272,52 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Build isolated debug APK
+      - name: Prepare signing key
+        working-directory: ${{ steps.project.outputs.dir }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" \
+            | tr -d '\r\n ' \
+            | base64 --decode \
+            > android/app/crane-release.jks
+
+      - name: Show signing SHA-1
+        working-directory: ${{ steps.project.outputs.dir }}
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          keytool -list -v \
+            -keystore android/app/crane-release.jks \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            | grep -E "SHA1:|SHA-1:"
+
+      - name: Build signed APK
         working-directory: ${{ steps.project.outputs.dir }}/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           chmod +x gradlew
-          set -o pipefail
-          # Retry only transient Maven rate-limit failures, with increasing backoff.
-          for attempt in 1 2 3; do
-            if ./gradlew assembleDebug 2>&1 | tee "$RUNNER_TEMP/bakr-gradle-build.log"; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ] || ! grep -Eiq 'status code 429|429 Too Many Requests' "$RUNNER_TEMP/bakr-gradle-build.log"; then
-              exit 1
-            fi
-            echo "Maven rate limit; retry after backoff."
-            sleep "$((attempt * 60))"
-          done
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          AAPT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt"
-          "$AAPT" dump badging "$APK" > apk-badging.txt
-          grep -F "package: name='com.crane.accounting.storagefiles'" apk-badging.txt
-          grep -F "versionCode='${GITHUB_RUN_NUMBER}'" apk-badging.txt
-          grep -F "application-label:'BAKR FILES TEST'" apk-badging.txt
-          python - "$APK" <<'PY'
-          import sys, zipfile, re, posixpath
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              files = [n for n in z.namelist() if n.startswith('assets/public/assets/') and n.endswith('.js')]
-              assert files, 'No packaged web JS'
-              html = z.read('assets/public/index.html').decode()
-              entry = re.search(r'<script[^>]+src="([^"]+\.js)"', html)
-              assert entry, 'Missing entry script in APK index.html'
-              path = posixpath.normpath('assets/public/' + entry[1].lstrip('/'))
-              bundle = z.read(path)
-              assert b'STORAGE-MANAGER-V2' in bundle and b'BAKR FILES TEST' in bundle, 'Current entry script missing file test UI'
-              assert b'/storage-manager' in bundle, 'Current entry script missing route'
-              assert 'مختبر نقل بيانات السائقين'.encode() in bundle, 'Driver migration lab missing from entry script'
-              assert 'مختبر الملفات كبيرة الحجم'.encode() in bundle, 'Large file lab missing from entry script'
-              assert 'مرفقات السائقين والمعدات'.encode() in bundle, 'Attachment manager missing from entry script'
-              assert 'نسخ احتياطي لخزانة الملفات'.encode() in bundle, 'Vault backup UI missing from entry script'
-              assert any(b'STORAGE-MANAGER-V2' in z.read(n) for n in files), 'Storage manager build marker missing from APK'
-              assert any(b'/storage-manager' in z.read(n) for n in files), 'Storage manager route missing from APK'
-          print('Verified storage manager marker and route in packaged APK')
-          PY
-          cp "$APK" app/build/outputs/apk/debug/BAKR-FILES-TEST-${{ github.run_number }}.apk
 
-      - name: Upload test APK
+          ./gradlew assembleRelease
+
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner sign \
+            --ks app/crane-release.jks \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --out app/build/outputs/apk/release/crane-accounting-signed.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk
+
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --verbose \
+            app/build/outputs/apk/release/crane-accounting-signed.apk
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: BAKR-FILES-TEST-${{ github.run_number }}
-          path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/debug/BAKR-FILES-TEST-${{ github.run_number }}.apk
+          name: BAKR-PRO-signed
+          path: ${{ steps.project.outputs.dir }}/android/app/build/outputs/apk/release/crane-accounting-signed.apk
           if-no-files-found: error
