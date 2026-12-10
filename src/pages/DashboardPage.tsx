@@ -486,54 +486,14 @@ export function DashboardPage() {
               background: 'linear-gradient(135deg,#15243b,#081321)',
             }}
           >
-            {heroImage ? (
-              <img
-                src={heroImage}
-                alt="صورة واجهة BAKR PRO"
-                className="absolute inset-0 w-full h-full object-cover"
-              />
-            ) : (
-              <div
-                className="absolute inset-0 flex items-center justify-end px-5"
-                style={{
-                  background:
-                    'radial-gradient(circle at left, rgba(245,158,11,0.18), transparent 45%), linear-gradient(135deg,#17263b,#07111e)',
-                }}
-              >
-                <Truck className="w-24 h-24 text-amber-400/20" strokeWidth={1} />
-              </div>
-            )}
-
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  'linear-gradient(90deg, rgba(3,8,17,0.22) 0%, rgba(3,8,17,0.50) 48%, rgba(3,8,17,0.94) 100%)',
-              }}
-            />
-
-            <div className="absolute inset-0 p-5 flex flex-col justify-between">
-              <div>
-                <p className="text-[10px] font-bold text-amber-400 tracking-[0.16em]">BAKR PRO</p>
-                <h2 className="text-[21px] font-black text-white mt-1">إدارة حسابات الكرينات</h2>
-                <p className="text-[11px] text-slate-300 mt-1">دقة • سرعة • احترافية</p>
-              </div>
-
-              <div className="flex items-end justify-between">
-                <div className="flex gap-2">
-                  <div className="px-2.5 py-1.5 rounded-xl bg-black/35 border border-white/10 text-[9px] text-slate-200">🔒 آمن</div>
-                  <div className="px-2.5 py-1.5 rounded-xl bg-black/35 border border-white/10 text-[9px] text-slate-200">⚡ سريع</div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => navigate('/settings')}
-                  className="w-10 h-10 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center active:scale-95"
-                  aria-label="تغيير صورة الواجهة"
-                >
-                  <ImageIcon className="w-5 h-5 text-amber-400" />
-                </button>
-              </div>
+            <div className="absolute inset-y-0 left-0 w-[53%] flex items-center justify-center overflow-hidden">
+              {heroImage ? <img src={heroImage} alt="صورة واجهة BAKR PRO" className="w-full h-full object-contain" /> : <Truck className="w-24 h-24 text-amber-400/40" strokeWidth={1} />}
+            </div>
+            <div className="absolute inset-y-0 right-0 w-[47%] p-3 flex flex-col justify-center gap-2">
+              <p className="text-[10px] font-bold text-amber-400 tracking-widest">BAKR PRO</p>
+              <h2 className="text-[18px] leading-tight font-black text-white">إدارة حسابات الكرينات</h2>
+              <p className="text-[10px] text-slate-300">دقة • سرعة • احترافية</p>
+              <button type="button" onClick={() => navigate('/settings')} className="w-9 h-9 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center" aria-label="تغيير صورة الواجهة"><ImageIcon className="w-5 h-5 text-amber-400" /></button>
             </div>
           </div>
         </section>
@@ -573,13 +533,13 @@ export function DashboardPage() {
           >
             <div className="relative flex items-center gap-3">
               <div
-                className="w-14 h-14 shrink-0 rounded-[18px] flex items-center justify-center"
+                className="w-16 h-16 shrink-0 rounded-[18px] flex items-center justify-center"
                 style={{
                   background: 'linear-gradient(135deg,rgba(168,85,247,0.28),rgba(124,58,237,0.14))',
                   border: '1px solid rgba(216,180,254,0.20)',
                 }}
               >
-                <Bot className="w-8 h-8 text-purple-300" />
+                <Bot className="w-10 h-10 text-purple-200" />
               </div>
 
               <div className="flex-1">
@@ -871,7 +831,7 @@ export function DashboardPage() {
                       key={`${item.path}-${item.label}`}
                       type="button"
                       onClick={() => navigate(item.path)}
-                      className="relative min-h-[120px] rounded-[21px] flex flex-col items-center justify-center gap-2.5 px-1 active:scale-[0.97] transition-transform overflow-hidden"
+                      className="relative min-h-[120px] rounded-[21px] flex flex-col items-center justify-center gap-2.5 p-1 active:scale-[0.97] transition-transform overflow-hidden"
                       style={{
                         background: 'linear-gradient(160deg,rgba(14,25,40,.96),rgba(7,15,26,.99))',
                         border: '1px solid rgba(148,163,184,.14)',
@@ -879,14 +839,14 @@ export function DashboardPage() {
                       }}
                     >
                       <div
-                        className="relative w-[76px] h-[76px] rounded-[20px] overflow-hidden shrink-0"
+                        className="relative w-full aspect-[1.35/1] rounded-[12px] overflow-hidden shrink-0"
                         style={{
                           background: 'linear-gradient(145deg,rgba(17,31,49,.96),rgba(7,14,24,.98))',
                           border: '1px solid rgba(226,232,240,.12)',
                           boxShadow: '0 9px 22px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.04)',
                         }}
                       >
-                        <img src={item.image} alt={item.label} className="absolute inset-0 w-full h-full object-cover" draggable={false} />
+                        <img src={item.image} alt={item.label} className="absolute inset-0 w-full h-full object-cover scale-110" draggable={false} />
                       </div>
                       <span className="text-[10px] leading-[15px] font-black text-center px-1" style={{ color: '#f1f5f9' }}>{item.label}</span>
                     </button>
