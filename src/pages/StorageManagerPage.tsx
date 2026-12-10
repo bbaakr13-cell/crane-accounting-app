@@ -1,3 +1,4 @@
+import {createDriverStore, USE_DRIVER_IDB} from '../lib/driverStore';
 import { exportVaultBackup, inspectVaultFile, restoreVaultBackup } from '../lib/vaultBackup';
 import type { VaultBackup } from '../lib/vaultBackupFormat';
 import LegacyAttachmentManager from '../components/LegacyAttachmentManager';
@@ -50,6 +51,24 @@ async function readBlob(item:Item){
   const raw=atob(r.data); const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
   return new Blob([bytes],{type:mime(item.name)});
 }
+function StorageOverview(){
+  const [rows,setRows]=useState<Awaited<ReturnType<ReturnType<typeof createDriverStore>['load']>>['rows']>([]);
+  const [estimate,setEstimate]=useState<StorageEstimate>({});
+  const [expanded,setExpanded]=useState(false);
+  const [status,setStatus]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [preview,setPreview]=useState('');
+  const fields=['driverImage','equipmentImage'] as const;
+  async function refresh(){try{setEstimate(await navigator.storage?.estimate?.()??{});}catch{}try{if(!USE_DRIVER_IDB)throw new Error('تخزين السائقين الجديد غير مفعل');setRows((await createDriverStore().load()).rows);setStatus('');}catch(e){setStatus(String(e));}}
+  useEffect(()=>{void refresh();},[]);
+  const photos=rows.flatMap(row=>fields.flatMap(field=>typeof row[field]==='string'&&String(row[field]).startsWith('data:image/')?[{id:row.id,name:String(row.name??row.id),field,value:String(row[field]),bytes:new Blob([String(row[field])]).size}]:[])).sort((a,b)=>b.bytes-a.bytes);
+  async function remove(p:typeof photos[number]){
+    if(busy||!window.confirm('حذف الصورة فقط؟ لن يحذف حساب السائق. قد تبقى نسخة قديمة في النسخ الاحتياطية.'))return;
+    setBusy(true);try{const store=createDriverStore(),state=await store.load();const row=state.rows.find(x=>String(x.id)===String(p.id));if(!row||row[p.field]!==p.value)throw new Error('تغيرت الصورة؛ حدث القائمة');const saved=await store.save(state.rows.map(x=>String(x.id)===String(p.id)?{...x,[p.field]:''}:x),state.revision);setRows(saved.rows);setPreview('');setStatus('تم حذف الصورة من السجل النشط');window.dispatchEvent(new Event('bakr-pro-drivers-updated'));}catch(e){setStatus('لم يتم الحذف: '+String(e));}finally{setBusy(false);}
+  }
+  return <section style={card}><h2 style={{color:'#f0cf87'}}>BAKR PRO STORAGE</h2><p>تخزين الويب المستخدم: {estimate.usage==null?'غير متاح':sizeText(estimate.usage)}</p><p>حصة الويب المتبقية: {estimate.quota==null||estimate.usage==null?'غير متاح':sizeText(Math.max(0,estimate.quota-estimate.usage))}</p>{estimate.quota&&estimate.usage!=null?<><progress style={{width:'100%',accentColor:'#e6bd64'}} max={estimate.quota} value={Math.min(estimate.usage,estimate.quota)}/>{estimate.usage/estimate.quota>=.8&&<p>تنبيه: اقتربت حصة الويب من الامتلاء</p>}</>:null}<p style={{fontSize:12}}>تقدير حصة الويب وليس مساحة الجوال الكلية.</p><h3>السائقون وصورهم</h3><p>{rows.length} سائق — {photos.length} صورة — {sizeText(photos.reduce((n,p)=>n+p.bytes,0))}</p><p style={{fontSize:12}}>حجم نص الصور النشطة تقديري، لا يشمل النسخ القديمة.</p><button style={btn} onClick={()=>setExpanded(!expanded)}>{expanded?'إغلاق التفاصيل':'إدارة الصور'}</button>{' '}<button style={btn} disabled={busy} onClick={()=>void refresh()}>تحديث</button>{expanded&&photos.map(p=><div key={String(p.id)+p.field} style={{borderTop:'1px solid #496078',padding:'12px 0'}}><strong>{p.name}</strong><p>{p.field==='driverImage'?'صورة السائق':'صورة المعدة'} — {sizeText(p.bytes)}</p><button style={btn} onClick={()=>setPreview(preview===String(p.id)+p.field?'':String(p.id)+p.field)}>معاينة</button>{' '}<button style={{...btn,background:'#642e36'}} disabled={busy} onClick={()=>void remove(p)}>حذف الصورة فقط</button>{preview===String(p.id)+p.field&&<img src={p.value} alt="معاينة" style={{width:'100%',maxHeight:260,objectFit:'contain'}}/>}</div>)}<p role="status">{status}</p></section>;
+}
+
 export default function StorageManagerPage(){
   const nav=useNavigate();
   const input=useRef<HTMLInputElement>(null);
@@ -149,6 +168,7 @@ export default function StorageManagerPage(){
       </div>
       {backupStatus&&<p role="status" style={{fontSize:13,color:'#f0cf87',lineHeight:1.8,overflowWrap:'anywhere'}}>{backupStatus}</p>}
     </section>
+    <StorageOverview />
     <LegacyAttachmentManager />
     <LargeFileLab />
     <DriverMigrationLab />
