@@ -16,5 +16,5 @@ export function readHomeAppearance(){
  const background=typeof raw.homeBackground==='string'&&Object.prototype.hasOwnProperty.call(backgrounds,raw.homeBackground)?raw.homeBackground as keyof typeof backgrounds:'navy';
  const fonts={classic:'Tahoma,Arial,sans-serif',modern:'Arial,sans-serif',system:'system-ui,sans-serif',serif:'Georgia,serif'};
  const font=typeof raw.homeFont==='string'&&Object.prototype.hasOwnProperty.call(fonts,raw.homeFont)?raw.homeFont as keyof typeof fonts:'classic';
- return {accent,...colors[accent],amoled:raw.themeMode==='amoled',fontScale,background:raw.themeMode==='amoled'?'#000':backgrounds[background],fontFamily:fonts[font],reduceMotion:raw.reduceMotion===true};
+ return {accent,...colors[accent],amoled:raw.themeMode==='amoled',fontScale,background:raw.themeMode==='amoled'?'#000':backgrounds[background],fontFamily:fonts[font],reduceMotion:raw.reduceMotion===true,useCustomHomeLogo:raw.useCustomHomeLogo===true};
 }
