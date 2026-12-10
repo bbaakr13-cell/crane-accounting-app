@@ -6,6 +6,7 @@ import {
   type RefObject,
 } from 'react';
 
+import { SecuritySettings } from '@/components/SecuritySettings';
 import { useNavigate } from 'react-router-dom';
 
 import {
@@ -111,6 +112,8 @@ type UiPreferences = {
   arabicNumbers: boolean;
   imageQuality: ImageQuality;
   reduceMotion: boolean;
+  homeBackground: 'navy' | 'black' | 'graphite' | 'teal' | 'plum';
+  homeFont: 'classic' | 'modern' | 'system' | 'serif';
 };
 
 const DEFAULT_UI_PREFS: UiPreferences = {
@@ -131,6 +134,8 @@ const DEFAULT_UI_PREFS: UiPreferences = {
   arabicNumbers: false,
   imageQuality: 'balanced',
   reduceMotion: false,
+  homeBackground: 'navy',
+  homeFont: 'classic',
 };
 
 const ACCENTS: Array<{
@@ -461,7 +466,7 @@ function Toggle({
           {label}
         </b>
 
-        <p className="text-[11px] text-slate-500 mt-0.5">
+        <p className="text-[11px] text-slate-300 mt-0.5">
           {desc}
         </p>
       </div>
@@ -519,7 +524,7 @@ function SectionTitle({
         </h2>
 
         {subtitle && (
-          <p className="text-[10px] text-slate-500 mt-1">
+          <p className="text-[10px] text-slate-300 mt-1">
             {subtitle}
           </p>
         )}
@@ -569,7 +574,7 @@ function QuickSettingCard({
         {title}
       </p>
 
-      <p className="text-[9px] text-slate-500 mt-1">
+      <p className="text-[9px] text-slate-300 mt-1">
         {subtitle}
       </p>
     </button>
@@ -594,6 +599,11 @@ export function SettingsPage() {
   const securityRef =
     useRef<HTMLDivElement>(null);
 
+  const logoSectionRef = useRef<HTMLDivElement>(null);
+  const activityRef = useRef<HTMLDivElement>(null);
+  const alertsRef = useRef<HTMLDivElement>(null);
+  const typographyRef = useRef<HTMLDivElement>(null);
+  const effectsRef = useRef<HTMLDivElement>(null);
   const backupRef =
     useRef<HTMLDivElement>(null);
 
@@ -846,7 +856,7 @@ export function SettingsPage() {
     );
   }
 
-  async function save() {
+  async function save(destination?: string) {
     if (!s) {
       return;
     }
@@ -870,9 +880,10 @@ export function SettingsPage() {
 
       applyUiPrefs(ui);
 
-      showMessage(
-        'تم حفظ جميع الإعدادات بنجاح'
-      );
+      showMessage('تم حفظ جميع الإعدادات بنجاح');
+      if(destination) nav(destination);
+    } catch(error) {
+      showMessage('تعذر حفظ الإعدادات: '+(error instanceof Error?error.message:String(error)));
     } finally {
       setSaving(false);
     }
@@ -1137,7 +1148,7 @@ export function SettingsPage() {
 
         <PageHeader
           title="الإعدادات"
-          subtitle="تخصيص وتحكم كامل في BAAKR PRO"
+          subtitle="BAKR SETTINGS PRO · مركز الإعدادات والتحكم"
           icon={SettingsIcon}
           onBack={() =>
             nav('/')
@@ -1149,6 +1160,7 @@ export function SettingsPage() {
           <span className="block text-xs opacity-80 mt-1">معاينة ومشاركة وحذف ملفات الخزانة يدويًا</span>
         </button>
 
+        <div className="sticky top-2 z-30 mb-4 rounded-xl border border-amber-400/40 bg-slate-950 p-2 shadow-xl flex gap-2"><button type="button" disabled={saving} onClick={()=>void save()} className="flex-1 rounded-lg bg-amber-400 p-2 font-bold text-slate-950">{saving?'جاري الحفظ...':'حفظ'}</button><button type="button" disabled={saving} onClick={()=>void save('/')} className="flex-1 rounded-lg border border-amber-400/40 p-2 font-bold text-amber-200">حفظ والعودة</button></div>{msg&&<p role="status" className="text-sm text-white mb-3">{msg}</p>}
         {/* اختصارات الإعدادات */}
         <div className="grid grid-cols-2 gap-2.5 mb-4">
           <QuickSettingCard
@@ -1185,6 +1197,11 @@ export function SettingsPage() {
             }
           />
 
+          <QuickSettingCard title="الصور والشعارات" subtitle="شعار النشاط والبنر" icon={Image} color="#d9b46d" onClick={()=>scrollTo(logoSectionRef)}/>
+          <QuickSettingCard title="الخطوط" subtitle="النوع والحجم" icon={SlidersHorizontal} color="#e2bc75" onClick={()=>scrollTo(typographyRef)}/>
+          <QuickSettingCard title="الحركات" subtitle="المؤثرات والوضع المضغوط" icon={Sparkles} color="#a78bfa" onClick={()=>scrollTo(effectsRef)}/>
+          <QuickSettingCard title="التنبيهات" subtitle="تفضيلات الإشعارات" icon={Bell} color="#60a5fa" onClick={()=>scrollTo(alertsRef)}/>
+          <QuickSettingCard title="بيانات النشاط" subtitle="الاسم والتواصل" icon={Building2} color="#d9b46d" onClick={()=>scrollTo(activityRef)}/>
           <QuickSettingCard
             title="النسخ الاحتياطي"
             subtitle="حفظ واستعادة البيانات"
@@ -1202,7 +1219,7 @@ export function SettingsPage() {
             <SectionTitle
               icon={Palette}
               title="المظهر والتصميم"
-              subtitle="خصص ألوان وشكل BAAKR PRO كما يناسبك"
+              subtitle="خصص ألوان وشكل BAKR PRO كما يناسبك"
               color={
                 accent.color
               }
@@ -1251,7 +1268,7 @@ export function SettingsPage() {
                           )}
                         </div>
 
-                        <span className="text-[8px] text-slate-500">
+                        <span className="text-[8px] text-slate-300">
                           {item.label}
                         </span>
                       </button>
@@ -1333,14 +1350,20 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="space-y-5">
+            <div className="mb-5 space-y-3">
+              <p className="text-sm font-bold text-white">لون خلفية الرئيسية</p>
+              <div className="grid grid-cols-3 gap-2">{([{id:'navy',label:'كحلي',color:'#143450'},{id:'black',label:'أسود',color:'#000'},{id:'graphite',label:'رمادي',color:'#34383f'},{id:'teal',label:'بترولي',color:'#16484a'},{id:'plum',label:'بنفسجي',color:'#49345e'}] as const).map(x=><button type="button" key={x.id} onClick={()=>setUi({...ui,homeBackground:x.id,themeMode:'dark'})} className="rounded-xl p-3 text-xs font-bold text-white" style={{background:x.color,border:ui.homeBackground===x.id?'2px solid '+accent.color:'1px solid #64748b'}}>{x.label}{ui.homeBackground===x.id?' ✓':''}</button>)}</div>
+            </div>
+            <div className="space-y-5" ref={typographyRef}>
+              <label className="block text-sm font-bold text-white">نوع الخط<select className={input+' mt-2'} value={ui.homeFont} onChange={e=>setUi({...ui,homeFont:e.target.value as UiPreferences['homeFont']})}><option value="classic">Tahoma — كلاسيكي</option><option value="modern">Arial — حديث</option><option value="system">خط الجهاز</option><option value="serif">Georgia — تقليدي</option></select></label>
+              <div className="rounded-xl border border-white/20 p-3 text-center" style={{color:accent.color,fontFamily:({classic:'Tahoma,Arial,sans-serif',modern:'Arial,sans-serif',system:'system-ui,sans-serif',serif:'Georgia,serif'})[ui.homeFont],fontSize:16*ui.fontScale}}>BAKR PRO — إدارة أعمالك</div>
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[11px] font-bold text-slate-300">
                     حجم الخط
                   </span>
 
-                  <span className="text-[10px] text-slate-500">
+                  <span className="text-[10px] text-slate-300">
                     {Math.round(
                       ui.fontScale *
                         100
@@ -1371,6 +1394,7 @@ export function SettingsPage() {
                 />
               </div>
 
+              <div ref={effectsRef}/>
               <Toggle
                 value={
                   s.animations
@@ -1427,11 +1451,12 @@ export function SettingsPage() {
         </div>
 
         {/* شعار التطبيق */}
+        <div ref={logoSectionRef}>
         <Card className="p-5 mb-4">
           <SectionTitle
             icon={Image}
             title="شعار التطبيق"
-            subtitle="غيّر هوية BAAKR PRO من صور الجوال"
+            subtitle="غيّر هوية BAKR PRO من صور الجوال"
             color={
               accent.color
             }
@@ -1491,220 +1516,19 @@ export function SettingsPage() {
           </div>
         </Card>
 
-        {/* الرئيسية */}
+        </div>
+        {/* الرئيسية — المحرر الفعلي الجديد */}
         <div ref={homeRef}>
-          <Card className="p-4 mb-4">
-            <SectionTitle
-              icon={LayoutGrid}
-              title="تخصيص الواجهة الرئيسية"
-              subtitle="الصورة واختصارات زر الإضافة السريعة"
-              color="#3b82f6"
-            />
-
-            <div
-              className="relative w-full overflow-hidden rounded-[22px]"
-              style={{
-                height: 150,
-                background:
-                  'linear-gradient(135deg,#14243a,#07111f)',
-                border:
-                  '1px solid rgba(255,255,255,0.08)',
-              }}
-            >
-              {dashboardImage ? (
-                <img
-                  src={
-                    dashboardImage
-                  }
-                  alt="صورة الواجهة الرئيسية"
-                  className="absolute inset-0 w-full h-full object-cover"
-                />
-              ) : (
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <Truck
-                    className="w-12 h-12 text-amber-400/30"
-                    strokeWidth={
-                      1.4
-                    }
-                  />
-
-                  <p className="text-xs text-slate-500 mt-2">
-                    لم يتم اختيار صورة
-                  </p>
-                </div>
-              )}
-
-              {dashboardImage && (
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, transparent 35%, rgba(3,8,17,0.70))',
-                  }}
-                />
-              )}
-
-              {dashboardImage && (
-                <div className="absolute bottom-3 right-3">
-                  <span className="px-3 py-1.5 rounded-xl bg-black/55 border border-white/10 text-[10px] text-white">
-                    BAAKR PRO
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 mt-3">
-              <button
-                type="button"
-                onClick={() =>
-                  dashboardImageRef.current?.click()
-                }
-                className="h-11 rounded-xl text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98]"
-                style={{
-                  background:
-                    `${accent.color}12`,
-                  border:
-                    `1px solid ${accent.color}25`,
-                  color:
-                    accent.color,
-                }}
-              >
-                <ImagePlus className="w-4 h-4" />
-                {dashboardImage
-                  ? 'تغيير الصورة'
-                  : 'اختيار صورة'}
-              </button>
-
-              <button
-                type="button"
-                disabled={
-                  !dashboardImage
-                }
-                onClick={
-                  removeDashboardImage
-                }
-                className={`h-11 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] ${
-                  dashboardImage
-                    ? 'bg-red-500/10 border-red-500/20 text-red-400'
-                    : 'bg-white/[0.03] border-white/[0.05] text-slate-600'
-                }`}
-              >
-                <Trash2 className="w-4 h-4" />
-                حذف الصورة
-              </button>
-            </div>
-
-            <input
-              ref={
-                dashboardImageRef
-              }
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={
-                changeDashboardImage
-              }
-            />
-
-            <div className="mt-6 pt-5 border-t border-white/10">
-              <div className="flex items-center justify-between mb-3">
-                <div>
-                  <p className="text-[12px] font-black text-white">
-                    زر الإضافة السريعة
-                  </p>
-
-                  <p className="text-[9px] text-slate-500 mt-1">
-                    اختر الخانات التي تظهر عند الضغط على +
-                  </p>
-                </div>
-
-                <span className="text-[9px] text-slate-500">
-                  {
-                    quickAddIds.length
-                  }
-                  /8
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                {QUICK_ADD_OPTIONS.map(
-                  (item) => {
-                    const Icon =
-                      item.icon;
-
-                    const selected =
-                      quickAddIds.includes(
-                        item.id
-                      );
-
-                    return (
-                      <button
-                        key={
-                          item.id
-                        }
-                        type="button"
-                        onClick={() =>
-                          toggleQuickAdd(
-                            item.id
-                          )
-                        }
-                        className="relative rounded-[16px] p-3 flex items-center gap-2.5 text-right active:scale-[0.98]"
-                        style={{
-                          background:
-                            selected
-                              ? `${item.color}12`
-                              : 'rgba(255,255,255,.025)',
-                          border:
-                            selected
-                              ? `1px solid ${item.color}35`
-                              : '1px solid rgba(255,255,255,.06)',
-                        }}
-                      >
-                        <div
-                          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-                          style={{
-                            background:
-                              `${item.color}12`,
-                          }}
-                        >
-                          <Icon
-                            className="w-5 h-5"
-                            style={{
-                              color:
-                                item.color,
-                            }}
-                          />
-                        </div>
-
-                        <span className="text-[10px] font-bold text-white flex-1">
-                          {item.label}
-                        </span>
-
-                        <div
-                          className="w-6 h-6 rounded-full flex items-center justify-center"
-                          style={{
-                            background:
-                              selected
-                                ? item.color
-                                : 'rgba(255,255,255,.06)',
-                          }}
-                        >
-                          {selected ? (
-                            <Check className="w-4 h-4 text-slate-950" />
-                          ) : (
-                            <Plus className="w-4 h-4 text-slate-500" />
-                          )}
-                        </div>
-                      </button>
-                    );
-                  }
-                )}
-              </div>
-            </div>
+          <Card className="p-4 mb-4 space-y-3">
+            <SectionTitle icon={LayoutGrid} title="تخصيص الواجهة الرئيسية" subtitle="تغيير الصور وترتيب الأدوات من المحرر الفعلي" color="#3b82f6"/>
+            <button type="button" disabled={saving} className="w-full rounded-xl p-3 text-right border border-blue-400/40 bg-blue-500/10 font-bold text-blue-200" onClick={()=>void save('/?customize=1')}>تعديل الخانات وترتيبها والصور ←</button>
+            <button type="button" disabled={saving} className="w-full rounded-xl p-3 text-right border border-amber-400/40 bg-amber-500/10 font-bold text-amber-200" onClick={()=>void save('/?customize=banner')}>تغيير البنر والصورة والنص ←</button>
+            <p className="text-xs text-slate-300">يتم حفظ إعداداتك الحالية قبل فتح محرر الرئيسية. زر التحكم يحل محل زر الإضافة القديم.</p>
           </Card>
         </div>
 
         {/* بيانات النشاط */}
+        <div ref={activityRef}>
         <Card className="p-4 mb-4 space-y-3">
           <SectionTitle
             icon={Building2}
@@ -1743,7 +1567,7 @@ export function SettingsPage() {
 
           <div className="grid grid-cols-2 gap-2">
             <div className="relative">
-              <Phone className="absolute right-3 top-3.5 w-4 h-4 text-slate-500" />
+              <Phone className="absolute right-3 top-3.5 w-4 h-4 text-slate-300" />
 
               <input
                 className={`${input} pr-10`}
@@ -1762,7 +1586,7 @@ export function SettingsPage() {
             </div>
 
             <div className="relative">
-              <MapPin className="absolute right-3 top-3.5 w-4 h-4 text-slate-500" />
+              <MapPin className="absolute right-3 top-3.5 w-4 h-4 text-slate-300" />
 
               <input
                 className={`${input} pr-10`}
@@ -1783,7 +1607,7 @@ export function SettingsPage() {
 
           <div className="grid grid-cols-2 gap-2">
             <div className="relative">
-              <CreditCard className="absolute right-3 top-3.5 w-4 h-4 text-slate-500" />
+              <CreditCard className="absolute right-3 top-3.5 w-4 h-4 text-slate-300" />
 
               <input
                 className={`${input} pr-10`}
@@ -1841,6 +1665,8 @@ export function SettingsPage() {
         </Card>
 
         {/* التنبيهات */}
+        </div>
+        <div ref={alertsRef}>
         <Card className="p-4 mb-4 space-y-5">
           <SectionTitle
             icon={Bell}
@@ -1917,6 +1743,7 @@ export function SettingsPage() {
           />
         </Card>
 
+        </div>
         {/* الأمان */}
         <div ref={securityRef}>
           <Card className="p-4 mb-4 space-y-5">
@@ -1927,99 +1754,8 @@ export function SettingsPage() {
               color="#10b981"
             />
 
-            <Toggle
-              value={
-                ui.hideSensitiveValues
-              }
-              onChange={(v) =>
-                setUi({
-                  ...ui,
-                  hideSensitiveValues:
-                    v,
-                })
-              }
-              label="إخفاء المبالغ الحساسة"
-              desc="حفظ خيار الخصوصية لعرض المبالغ"
-              icon={Eye}
-              color="#10b981"
-            />
-
-            <Toggle
-              value={
-                ui.confirmBeforeDelete
-              }
-              onChange={(v) =>
-                setUi({
-                  ...ui,
-                  confirmBeforeDelete:
-                    v,
-                })
-              }
-              label="تأكيد قبل الحذف"
-              desc="طلب تأكيد قبل عمليات الحذف المهمة"
-              icon={Trash2}
-              color="#fb7185"
-            />
-
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-emerald-400" />
-
-                  <span className="text-[11px] font-bold text-slate-300">
-                    القفل التلقائي
-                  </span>
-                </div>
-
-                <span className="text-[10px] text-slate-500">
-                  {
-                    ui.autoLockMinutes
-                  }{' '}
-                  دقائق
-                </span>
-              </div>
-
-              <select
-                value={
-                  ui.autoLockMinutes
-                }
-                onChange={(e) =>
-                  setUi({
-                    ...ui,
-                    autoLockMinutes:
-                      Number(
-                        e.target
-                          .value
-                      ),
-                  })
-                }
-                className={input}
-              >
-                <option value={1}>
-                  بعد دقيقة
-                </option>
-
-                <option value={5}>
-                  بعد 5 دقائق
-                </option>
-
-                <option value={15}>
-                  بعد 15 دقيقة
-                </option>
-
-                <option value={30}>
-                  بعد 30 دقيقة
-                </option>
-
-                <option value={60}>
-                  بعد ساعة
-                </option>
-              </select>
-
-              <p className="text-[9px] text-slate-600 mt-2">
-                يتم حفظ هذا التفضيل ليُستخدم مع نظام قفل التطبيق
-              </p>
-            </div>
+            <SecuritySettings/>
+            <p className="text-xs text-slate-300">قفل التطبيق يحمي الواجهة على هذا الجهاز؛ لا يُعد تشفيرًا لقاعدة البيانات.</p>
           </Card>
         </div>
 
@@ -2151,7 +1887,7 @@ export function SettingsPage() {
                 </option>
               </select>
 
-              <p className="text-[9px] text-slate-600 mt-2">
+              <p className="text-[9px] text-slate-400 mt-2">
                 الصور الجديدة يتم ضغطها تلقائيًا حسب هذا الاختيار
               </p>
             </div>
@@ -2203,80 +1939,8 @@ export function SettingsPage() {
               color="#a855f7"
             />
 
-            {lastBackupAt && (
-              <div className="mb-3 rounded-xl bg-purple-500/5 border border-purple-500/10 px-3 py-2.5">
-                <p className="text-[9px] text-slate-500">
-                  آخر نسخة احتياطية
-                </p>
-
-                <p className="text-[10px] font-bold text-purple-300 mt-1">
-                  {new Date(
-                    lastBackupAt
-                  ).toLocaleString(
-                    'ar-SA'
-                  )}
-                </p>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={exp}
-                className="py-3 rounded-xl text-sm text-white flex items-center justify-center gap-2 active:scale-[0.98]"
-                style={{
-                  background:
-                    'rgba(168,85,247,.10)',
-                  border:
-                    '1px solid rgba(168,85,247,.20)',
-                }}
-              >
-                <Download className="w-4 h-4 text-purple-300" />
-                نسخ الآن
-              </button>
-
-              <label
-                className="py-3 rounded-xl text-sm text-white flex items-center justify-center gap-2 active:scale-[0.98]"
-                style={{
-                  background:
-                    'rgba(59,130,246,.08)',
-                  border:
-                    '1px solid rgba(59,130,246,.18)',
-                }}
-              >
-                <Upload className="w-4 h-4 text-blue-300" />
-                استعادة
-
-                <input
-                  type="file"
-                  accept=".json"
-                  onChange={imp}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            <div
-              className="mt-3 rounded-xl p-3 flex items-center gap-3"
-              style={{
-                background:
-                  'rgba(255,255,255,.025)',
-                border:
-                  '1px solid rgba(255,255,255,.055)',
-              }}
-            >
-              <HardDrive className="w-5 h-5 text-slate-500 shrink-0" />
-
-              <div className="flex-1">
-                <p className="text-[10px] font-bold text-slate-300">
-                  النسخة تشمل
-                </p>
-
-                <p className="text-[9px] text-slate-600 mt-1">
-                  البيانات + إعدادات الواجهة + اختصارات الإضافة + صورة الرئيسية
-                </p>
-              </div>
-            </div>
+            <button type="button" disabled={saving} onClick={()=>void save('/backup')} className="w-full rounded-xl p-4 font-bold text-purple-200 border border-purple-400/40 bg-purple-500/10">فتح مركز النسخ الاحتياطي والاستعادة ←</button>
+            <p className="text-xs text-slate-300 mt-3">استخدم المركز المخصص للنسخ الكامل، وليس التصدير القديم.</p>
           </Card>
         </div>
 
@@ -2291,7 +1955,7 @@ export function SettingsPage() {
 
         <button
           type="button"
-          onClick={save}
+          onClick={()=>void save()}
           disabled={saving}
           className="w-full py-4 rounded-[16px] font-black flex items-center justify-center gap-2 active:scale-[0.99]"
           style={{
@@ -2304,9 +1968,7 @@ export function SettingsPage() {
         >
           <Save className="w-5 h-5" />
 
-          {saving
-            ? 'جاري الحفظ...'
-            : 'حفظ جميع الإعدادات'}
+          {saving ? 'جاري الحفظ...' : 'حفظ جميع الإعدادات'}
         </button>
 
         <button
@@ -2316,7 +1978,7 @@ export function SettingsPage() {
               ...DEFAULT_SETTINGS,
             })
           }
-          className="w-full mt-3 py-3 rounded-xl text-xs text-slate-500 flex items-center justify-center gap-2"
+          className="w-full mt-3 py-3 rounded-xl text-xs text-slate-300 flex items-center justify-center gap-2"
         >
           <RotateCcw className="w-4 h-4" />
           استعادة إعدادات النشاط الافتراضية
@@ -2325,17 +1987,17 @@ export function SettingsPage() {
         <button
           type="button"
           onClick={resetUi}
-          className="w-full mt-1 py-3 rounded-xl text-xs text-slate-600 flex items-center justify-center gap-2"
+          className="w-full mt-1 py-3 rounded-xl text-xs text-slate-400 flex items-center justify-center gap-2"
         >
           <RotateCcw className="w-4 h-4" />
-          استعادة تخصيص الواجهة الافتراضي
+          استعادة إعدادات المظهر الافتراضية (لا تغيّر الصور)
         </button>
 
         {/* حول التطبيق */}
         <Card className="p-4 mt-4 mb-4">
           <SectionTitle
             icon={SettingsIcon}
-            title="حول BAAKR PRO"
+            title="حول BAKR PRO"
             subtitle="معلومات التطبيق"
             color="#f59e0b"
           />
@@ -2343,15 +2005,15 @@ export function SettingsPage() {
           <div className="flex items-center justify-between rounded-xl bg-white/[0.025] border border-white/[0.055] px-3 py-3">
             <div>
               <p className="text-[11px] font-black text-white">
-                BAAKR PRO
+                BAKR PRO
               </p>
 
-              <p className="text-[9px] text-slate-600 mt-1">
+              <p className="text-[9px] text-slate-400 mt-1">
                 إدارة أعمال الكرينات والمعدات
               </p>
             </div>
 
-            <div className="flex items-center gap-2 text-slate-500">
+            <div className="flex items-center gap-2 text-slate-300">
               <span className="text-[9px]">
                 v2.1
               </span>
