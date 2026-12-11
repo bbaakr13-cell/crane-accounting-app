@@ -1,3 +1,4 @@
+import { EXPENSE_STORAGE_KEY, loadExpenseRecords, saveExpenseRecords } from './driverExpenseStore';
 import { DRIVER_KEY, DRIVER_TRASH_BACKUP_KEY, USE_DRIVER_IDB, createDriverStore, validateDriverRows, validateDriverTrash } from './driverStore';
 import { DOCUMENTS_KEY, DOCUMENT_TRASH_BACKUP_KEY, USE_EQUIPMENT_DOCUMENT_IDB, createEquipmentDocumentStore, validateDocumentRows, validateDocumentTrash } from './equipmentDocumentStore';
 import { Capacitor } from '@capacitor/core';
@@ -33,7 +34,7 @@ function dataSnapshot() {
   const data: Record<string,string> = Object.create(null);
   for (let i=0;i<localStorage.length;i++) {
     const key = localStorage.key(i);
-    if (key && key !== DB_SNAPSHOT_KEY && key !== DOCUMENT_TRASH_BACKUP_KEY && key !== DRIVER_TRASH_BACKUP_KEY && !(USE_DRIVER_IDB && key===DRIVER_KEY) && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
+    if (key && key !== EXPENSE_STORAGE_KEY && key !== DB_SNAPSHOT_KEY && key !== DOCUMENT_TRASH_BACKUP_KEY && key !== DRIVER_TRASH_BACKUP_KEY && !(USE_DRIVER_IDB && key===DRIVER_KEY) && !(USE_EQUIPMENT_DOCUMENT_IDB && key===DOCUMENTS_KEY) && exportable(key)) {
       const value=localStorage.getItem(key);
       if (value !== null) data[key]=value;
     }
@@ -50,6 +51,7 @@ function checksum(data: Record<string,string>) {
 export async function makeFullBackup(): Promise<FullBackup> {
   const db = await readOfflineDatabaseForBackup();
   const local = dataSnapshot();
+  local[EXPENSE_STORAGE_KEY] = JSON.stringify((await loadExpenseRecords()).rows);
   if (USE_EQUIPMENT_DOCUMENT_IDB) {
     const snapshot=await createEquipmentDocumentStore().snapshot();
     local[DOCUMENTS_KEY]=JSON.stringify(snapshot.rows);
@@ -136,7 +138,10 @@ export async function restoreFullBackup(backup:FullBackup) {
   const previousDrivers=driverStore?await driverStore.load():null;
   const nextDrivers=previousDrivers?(Object.prototype.hasOwnProperty.call(verified.data,DRIVER_KEY)?validateDriverRows(JSON.parse(verified.data[DRIVER_KEY])):previousDrivers.rows):null;
   const nextDriverTrash=previousDrivers?(Object.prototype.hasOwnProperty.call(verified.data,DRIVER_TRASH_BACKUP_KEY)?validateDriverTrash(JSON.parse(verified.data[DRIVER_TRASH_BACKUP_KEY])):previousDrivers.trash):undefined;
+  const previousExpenses = await loadExpenseRecords();
+  const nextExpenses = Object.prototype.hasOwnProperty.call(verified.data, EXPENSE_STORAGE_KEY) ? JSON.parse(verified.data[EXPENSE_STORAGE_KEY]) : previousExpenses.rows;
   const before = await makeFullBackup();
+  if (before.data[EXPENSE_STORAGE_KEY] !== JSON.stringify(previousExpenses.rows)) throw new Error("تغيرت المصروفات أثناء تجهيز نسخة الأمان");
   if(previousDrivers&&(before.data[DRIVER_KEY]!==JSON.stringify(previousDrivers.rows)||before.data[DRIVER_TRASH_BACKUP_KEY]!==JSON.stringify(previousDrivers.trash)))throw new Error('تغيرت بيانات السائقين أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
   if(previousDocuments && (before.data[DOCUMENTS_KEY] !== JSON.stringify(previousDocuments.rows)||before.data[DOCUMENT_TRASH_BACKUP_KEY]!==JSON.stringify(previousDocuments.trash))) throw new Error('تغيرت المستندات أثناء تجهيز نسخة الأمان؛ أعد المحاولة');
   const safeName = `BAKR-PRO-BEFORE-RESTORE-${fileStamp()}-${Date.now()}.json`;
@@ -146,11 +151,12 @@ export async function restoreFullBackup(backup:FullBackup) {
   const checked = await Filesystem.readFile(safeOpts);
   if (checked.data !== safeText) throw new Error('تعذر التحقق من نسخة الأمان؛ لم تبدأ الاستعادة');
   const existing = dataSnapshot();
-  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==DB_SNAPSHOT_KEY&&key!==DOCUMENT_TRASH_BACKUP_KEY&&key!==DRIVER_TRASH_BACKUP_KEY&&!(USE_DRIVER_IDB&&key===DRIVER_KEY)&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
+  const next = Object.fromEntries(Object.entries(verified.data).filter(([key])=>key!==EXPENSE_STORAGE_KEY&&key!==DB_SNAPSHOT_KEY&&key!==DOCUMENT_TRASH_BACKUP_KEY&&key!==DRIVER_TRASH_BACKUP_KEY&&!(USE_DRIVER_IDB&&key===DRIVER_KEY)&&!(USE_EQUIPMENT_DOCUMENT_IDB&&key===DOCUMENTS_KEY)));
   const replaceLocal = (values:Record<string,string>) => withoutRecycleAutoGuard(() => {
     Object.keys(dataSnapshot()).forEach(key => { if (!Object.prototype.hasOwnProperty.call(values,key)) localStorage.removeItem(key); });
     Object.entries(values).forEach(([key,value])=>localStorage.setItem(key,value));
   });
+  let restoredExpenseRevision:number|undefined;
   let restoredRevision:number|undefined;
   let restoredDriverRevision:number|undefined;
   try {
@@ -163,9 +169,11 @@ export async function restoreFullBackup(backup:FullBackup) {
       const restored=await driverStore.save(nextDrivers,previousDrivers.revision,{trash:nextDriverTrash,archiveRemoved:false});
       restoredDriverRevision=restored.revision;
     }
+    restoredExpenseRevision = (await saveExpenseRecords(nextExpenses, previousExpenses.revision)).revision;
     await restoreOfflineDatabaseFromBackup(database);
   } catch(error) {
     const rollbackFailures:unknown[]=[];
+    if(restoredExpenseRevision!==undefined){try{await saveExpenseRecords(previousExpenses.rows,restoredExpenseRevision);}catch(e){rollbackFailures.push(e);}}
     try { replaceLocal(existing); } catch(e){rollbackFailures.push(e);}
     if(documentStore && previousDocuments && restoredRevision!==undefined){
       try{await documentStore.save(previousDocuments.rows,restoredRevision,previousDocuments.trash);}catch(e){rollbackFailures.push(e);}
