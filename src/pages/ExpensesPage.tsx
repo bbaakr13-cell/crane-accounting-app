@@ -1,3 +1,4 @@
+import { loadExpenseRecords, mutateExpenseRecords } from '@/lib/driverExpenseStore';
 import { readActiveDrivers } from '@/lib/driverStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -11,8 +12,6 @@ import { Share } from '@capacitor/share';
 
 import { AppLayout } from '@/components/layout/AppLayout';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
-
-const EXPENSE_STORAGE_KEY = 'crane_accounting_driver_equipment_expenses_v1';
 
 type RelationType = 'general' | 'equipment' | 'driver';
 type PaymentMethod = 'كاش' | 'تحويل' | 'بطاقة';
@@ -50,12 +49,6 @@ function getDateParts(value: string) {
   const [y,m,d] = String(value || '').split('-').map(Number);
   return y && m && d ? {year:y, month:m, day:d} : null;
 }
-function loadExpenses(): ExpenseRecord[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(EXPENSE_STORAGE_KEY) || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch { return []; }
-}
 async function loadDrivers():Promise<DriverRecord[]> {
   const parsed=await readActiveDrivers<any>();
   return parsed.map((x:any,i:number)=>({id:x.id,name:String(x.name||x.driverName||`سائق ${i+1}`)}));
@@ -84,6 +77,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 export function ExpensesPage() {
   const now = new Date();
   const receiptRef = useRef<HTMLInputElement>(null);
+  const savingRef = useRef(false);
   const [expenses,setExpenses] = useState<ExpenseRecord[]>([]);
   const [equipmentList,setEquipmentList] = useState<Equipment[]>([]);
   const [drivers,setDrivers] = useState<DriverRecord[]>([]);
@@ -101,36 +95,40 @@ export function ExpensesPage() {
   const [location,setLocation] = useState('');
   const [notes,setNotes] = useState('');
   const [receiptImage,setReceiptImage] = useState('');
+  const [saving,setSaving] = useState(false);
 
   useEffect(()=>{
     let live=true;let generation=0;
-    const reload = () => { setExpenses(loadExpenses()); const n=++generation;void loadDrivers().then(rows=>{if(live&&n===generation)setDrivers(rows);}).catch(e=>{console.error('تعذر تحميل السائقين',e);if(live&&n===generation)setDrivers([]);}); };
+    const reload = () => {
+      const n=++generation;
+      void loadExpenseRecords<ExpenseRecord>(true)
+        .then(snap=>{if(live&&n===generation)setExpenses(snap.rows);})
+        .catch(e=>console.error('تعذر تحميل المصروفات من IndexedDB',e));
+      void loadDrivers()
+        .then(rows=>{if(live&&n===generation)setDrivers(rows);})
+        .catch(e=>{console.error('تعذر تحميل السائقين',e);if(live&&n===generation)setDrivers([]);});
+    };
     reload();
     fetchEquipment().then(setEquipmentList).catch(()=>setEquipmentList([]));
-    window.addEventListener('storage',reload);
     window.addEventListener('focus',reload);
     window.addEventListener('driver-equipment-expenses-updated',reload);
     window.addEventListener('bakr-pro-drivers-updated',reload);
     return ()=>{
-      live=false;window.removeEventListener('bakr-pro-drivers-updated',reload);
-      window.removeEventListener('storage',reload);
+      live=false;
+      window.removeEventListener('bakr-pro-drivers-updated',reload);
       window.removeEventListener('focus',reload);
       window.removeEventListener('driver-equipment-expenses-updated',reload);
     };
   },[]);
 
-  function persist(next:ExpenseRecord[]) {
-    setExpenses(next);
-    localStorage.setItem(EXPENSE_STORAGE_KEY,JSON.stringify(next));
-    window.dispatchEvent(new Event('driver-equipment-expenses-updated'));
-  }
   function resetForm() {
     setEditingId(null); setDate(todayIso()); setCategory('ديزل'); setAmount('');
     setRelationType('general'); setEquipmentId(''); setDriverId('');
     setPaymentMethod('كاش'); setLocation(''); setNotes(''); setReceiptImage('');
     if (receiptRef.current) receiptRef.current.value = '';
   }
-  function saveExpense() {
+  async function saveExpense() {
+    if (savingRef.current) return;
     const numericAmount = safeNumber(amount);
     if (!date) return alert('اختر التاريخ');
     if (numericAmount <= 0) return alert('اكتب مبلغ المصروف');
@@ -148,9 +146,41 @@ export function ExpensesPage() {
       affectsDriverBalance: relationType === 'driver', paymentMethod,
       location:location.trim(), notes:notes.trim(), receiptImage, updatedAt:stamp,
     };
-    if (editingId !== null) persist(expenses.map(item=>item.id===editingId ? {...item,...values} : item));
-    else persist([{id:Date.now(),createdAt:stamp,...values},...expenses]);
-    resetForm();
+
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const targetId = editingId;
+      let savedRecordId = targetId ?? 0;
+      const snapshot = await mutateExpenseRecords<ExpenseRecord>(
+        (currentRows) => {
+          if (targetId !== null) {
+            return currentRows.map(item => item.id === targetId ? { ...item, ...values } : item);
+          }
+          const nextId = Math.max(Date.now(), ...currentRows.map(x => Number(x.id) || 0)) + 1;
+          savedRecordId = nextId;
+          return [{ id: nextId, createdAt: stamp, ...values }, ...currentRows];
+        },
+        {
+          action: targetId !== null ? 'expense_edit' : 'expense_create',
+          recordId: savedRecordId,
+          driverId: values.driverId || undefined,
+          equipmentId: values.equipmentId || undefined,
+          newAmount: numericAmount,
+          newDate: date,
+          details: `${category} (${relationType})`,
+        }
+      );
+      setExpenses(snapshot.rows);
+      resetForm();
+      alert(targetId !== null ? 'تم حفظ التعديل بنجاح في قاعدة البيانات.' : 'تم حفظ المصروف بنجاح في قاعدة البيانات.');
+    } catch (error) {
+      console.error('خطأ في حفظ المصروف:', error);
+      alert('تعذر حفظ المصروف: ' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   }
   function editExpense(item:ExpenseRecord) {
     setEditingId(item.id); setDate(item.date); setCategory(item.category || 'أخرى');
@@ -161,10 +191,34 @@ export function ExpensesPage() {
     else { setRelationType('general'); setEquipmentId(''); setDriverId(''); }
     window.scrollTo({top:0,behavior:'smooth'});
   }
-  function removeExpense(id:number) {
+  async function removeExpense(id:number) {
+    if (savingRef.current) return;
     if (!window.confirm('حذف هذا المصروف؟')) return;
-    persist(expenses.filter(x=>x.id!==id));
-    if (editingId===id) resetForm();
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const existing = expenses.find(x => x.id === id);
+      const snapshot = await mutateExpenseRecords<ExpenseRecord>(
+        (currentRows) => currentRows.filter(x => x.id !== id),
+        {
+          action: 'expense_delete',
+          recordId: id,
+          driverId: existing?.driverId || undefined,
+          equipmentId: existing?.equipmentId || undefined,
+          oldAmount: existing?.amount,
+          oldDate: existing?.date,
+          details: existing?.category || 'حذف مصروف',
+        }
+      );
+      setExpenses(snapshot.rows);
+      if (editingId===id) resetForm();
+    } catch (error) {
+      console.error('خطأ في حذف المصروف:', error);
+      alert('تعذر حذف المصروف: ' + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   }
   function handleReceipt(e:React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -369,7 +423,7 @@ export function ExpensesPage() {
       <div dir="rtl" className="w-full pb-8">
         <section className="rounded-[24px] p-4 mb-4" style={{background:'linear-gradient(145deg,rgba(14,31,53,.98),rgba(6,16,29,.98))',border:'1px solid rgba(245,158,11,.24)'}}>
           <div className="flex items-center gap-3"><div className="w-14 h-14 rounded-[18px] bg-amber-500/10 flex items-center justify-center"><Wallet className="w-7 h-7 text-amber-400"/></div>
-          <div><h1 className="text-[21px] font-black text-white">حساب المصاريف</h1><p className="text-[10px] text-slate-400 mt-1">جدول شهري وربط تلقائي بالكرينات والسائقين</p></div></div>
+          <div><h1 className="text-[21px] font-black text-white">حساب المصاريف</h1><p className="text-[10px] text-slate-400 mt-1">جدول شهري وربط تلقائي بالكرينات والسائقين • التخزين الآمن</p></div></div>
         </section>
         <section className="flex items-center gap-2 mb-4">
           <button onClick={previousMonth} className="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center"><ChevronRight className="w-5 h-5 text-slate-300"/></button>
@@ -384,7 +438,7 @@ export function ExpensesPage() {
         </section>
         <section className="rounded-[24px] p-4 mb-5" style={{background:'linear-gradient(145deg,rgba(14,29,49,.96),rgba(7,17,31,.98))',border:editingId?'1px solid rgba(96,165,250,.32)':'1px solid rgba(255,255,255,.07)'}}>
           <div className="flex items-center justify-between mb-4"><div className="flex items-center gap-2"><div className="w-9 h-9 rounded-xl bg-amber-500/10 flex items-center justify-center">{editingId?<Pencil className="w-4 h-4 text-blue-400"/>:<Plus className="w-5 h-5 text-amber-400"/>}</div>
-          <div><h2 className="text-[15px] font-black text-white">{editingId?'تعديل المصروف':'إضافة مصروف جديد'}</h2><p className="text-[9px] text-slate-500">يحفظ مرة واحدة ويظهر في الحساب المرتبط</p></div></div>
+          <div><h2 className="text-[15px] font-black text-white">{editingId?'تعديل المصروف':'إضافة مصروف جديد'}</h2><p className="text-[9px] text-slate-500">يحفظ في قاعدة البيانات الموحدة ويظهر في الحساب المرتبط</p></div></div>
           {editingId&&<button onClick={resetForm} className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center"><X className="w-4 h-4 text-slate-400"/></button>}</div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="التاريخ"><input type="date" value={date} onChange={e=>setDate(e.target.value)} className="expense-input"/></Field>
@@ -404,10 +458,10 @@ export function ExpensesPage() {
           <div className="mt-3"><Field label="الملاحظات"><textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={3} placeholder="مثال: تعبئة ديزل لكرين 50 طن أثناء العمل في أبها" className="expense-input resize-none"/></Field></div>
           <div className="mt-3"><p className="text-[10px] font-bold text-slate-400 mb-2">صورة الفاتورة / الإيصال (اختياري)</p>
             <input ref={receiptRef} type="file" accept="image/*" className="hidden" onChange={handleReceipt}/>
-            <button onClick={()=>receiptRef.current?.click()} className="w-full min-h-[64px] rounded-[16px] border border-dashed border-white/15 bg-white/[.025] flex items-center justify-center gap-2 text-[11px] text-slate-300"><ImageIcon className="w-5 h-5 text-amber-400"/>{receiptImage?'تغيير صورة الإيصال':'إضافة صورة إيصال'}</button>
-            {receiptImage&&<div className="relative mt-2 overflow-hidden rounded-[16px] border border-white/10"><img src={receiptImage} alt="الإيصال" className="w-full max-h-52 object-contain bg-black/20"/><button onClick={()=>setReceiptImage('')} className="absolute top-2 left-2 w-8 h-8 rounded-lg bg-red-500 text-white flex items-center justify-center"><X className="w-4 h-4"/></button></div>}
+            <button type="button" onClick={()=>receiptRef.current?.click()} className="w-full min-h-[64px] rounded-[16px] border border-dashed border-white/15 bg-white/[.025] flex items-center justify-center gap-2 text-[11px] text-slate-300"><ImageIcon className="w-5 h-5 text-amber-400"/>{receiptImage?'تغيير صورة الإيصال':'إضافة صورة إيصال'}</button>
+            {receiptImage&&<div className="relative mt-2 overflow-hidden rounded-[16px] border border-white/10"><img src={receiptImage} alt="الإيصال" className="w-full max-h-52 object-contain bg-black/20"/><button type="button" onClick={()=>setReceiptImage('')} className="absolute top-2 left-2 w-8 h-8 rounded-lg bg-red-500 text-white flex items-center justify-center"><X className="w-4 h-4"/></button></div>}
           </div>
-          <button onClick={saveExpense} className="w-full mt-4 h-[52px] rounded-[16px] bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-black text-[13px] flex items-center justify-center gap-2 active:scale-[.98]"><Save className="w-5 h-5"/>{editingId?'حفظ التعديل':'حفظ المصروف'}</button>
+          <button type="button" disabled={saving} onClick={()=>void saveExpense()} className="w-full mt-4 h-[52px] rounded-[16px] bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-black text-[13px] flex items-center justify-center gap-2 active:scale-[.98] disabled:opacity-50"><Save className="w-5 h-5"/>{saving?'جاري الحفظ...':editingId?'حفظ التعديل':'حفظ المصروف'}</button>
         </section>
         <section>
           <div className="flex items-end justify-between mb-3 gap-3"><div><h2 className="text-[16px] font-black text-white">جدول المصاريف لشهر {monthNames[month]}</h2><p className="text-[9px] text-slate-500 mt-1">الشهر كامل • {new Date(year,month+1,0).getDate()} يوم • {totals.count} عملية مسجلة</p></div>
@@ -418,14 +472,14 @@ export function ExpensesPage() {
               <td className="p-3 font-black text-slate-400">{row.day}</td><td className="p-3 whitespace-nowrap">{`${year}-${String(month+1).padStart(2,'0')}-${String(row.day).padStart(2,'0')}`}</td>
               <td className="p-3">{item?<div className="flex items-center gap-2"><Icon className="w-4 h-4 text-amber-400"/><span className="font-bold text-white">{item.category}</span></div>:<span className="text-slate-600">—</span>}</td>
               <td className="p-3 font-black text-amber-300 whitespace-nowrap">{item?money(item.amount):'—'}</td><td className="p-3 whitespace-nowrap">{item?linkedLabel(item):'—'}</td><td className="p-3">{item?.paymentMethod||'—'}</td><td className="p-3 max-w-[220px]">{item?.notes||'—'}</td>
-              <td className="p-3">{item?.receiptImage?<button onClick={()=>window.open(item.receiptImage,'_blank')} className="px-2.5 py-1.5 rounded-lg bg-blue-500/10 text-blue-300 border border-blue-500/20">عرض</button>:'—'}</td>
-              <td className="p-3">{item?<div className="flex items-center gap-1.5"><button onClick={()=>editExpense(item)} className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center"><Pencil className="w-4 h-4 text-blue-300"/></button><button onClick={()=>removeExpense(item.id)} className="w-8 h-8 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center"><Trash2 className="w-4 h-4 text-red-300"/></button></div>:<span className="text-slate-700">—</span>}</td>
+              <td className="p-3">{item?.receiptImage?<button type="button" onClick={()=>window.open(item.receiptImage,'_blank')} className="px-2.5 py-1.5 rounded-lg bg-blue-500/10 text-blue-300 border border-blue-500/20">عرض</button>:'—'}</td>
+              <td className="p-3">{item?<div className="flex items-center gap-1.5"><button type="button" disabled={saving} onClick={()=>editExpense(item)} className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center"><Pencil className="w-4 h-4 text-blue-300"/></button><button type="button" disabled={saving} onClick={()=>void removeExpense(item.id)} className="w-8 h-8 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center"><Trash2 className="w-4 h-4 text-red-300"/></button></div>:<span className="text-slate-700">—</span>}</td>
             </tr>})}</tbody></table>
           </div>
         </section>
         <section className="rounded-[22px] p-4 mt-4" style={{background:'linear-gradient(145deg,rgba(14,31,53,.95),rgba(7,17,31,.98))',border:'1px solid rgba(245,158,11,.18)'}}>
           <div className="flex items-center justify-between mb-3"><div><p className="text-[10px] text-slate-500">إجمالي المصاريف لشهر {monthNames[month]} {year}</p><p className="text-[23px] font-black text-amber-400 mt-1">{money(totals.total)}</p></div><Banknote className="w-9 h-9 text-amber-400/70"/></div>
-          <div className="grid grid-cols-2 gap-2"><button onClick={sharePdf} className="h-12 rounded-[14px] bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-2"><Share2 className="w-4 h-4"/>مشاركة</button><button onClick={exportPdf} className="h-12 rounded-[14px] bg-red-500/10 border border-red-500/25 text-red-300 font-bold text-[11px] flex items-center justify-center gap-2"><FileDown className="w-4 h-4"/>تصدير PDF</button></div>
+          <div className="grid grid-cols-2 gap-2"><button type="button" onClick={sharePdf} className="h-12 rounded-[14px] bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-2"><Share2 className="w-4 h-4"/>مشاركة</button><button type="button" onClick={exportPdf} className="h-12 rounded-[14px] bg-red-500/10 border border-red-500/25 text-red-300 font-bold text-[11px] flex items-center justify-center gap-2"><FileDown className="w-4 h-4"/>تصدير PDF</button></div>
         </section>
         <style>{`.expense-input{width:100%;min-height:46px;border-radius:13px;padding:10px 12px;background:rgba(3,12,23,.72);border:1px solid rgba(255,255,255,.09);color:#f8fafc;font-size:12px;outline:none}.expense-input:focus{border-color:rgba(245,158,11,.42)}.expense-input option{background:#0b1728;color:white}`}</style>
       </div>
@@ -440,4 +494,4 @@ function RelationButton({active,label,icon:Icon,onClick}:{active:boolean;label:s
 }
 function SummaryCard({label,value,icon:Icon,accent}:{label:string;value:string;icon:any;accent:string}) {
   return <div className="min-h-[92px] rounded-[18px] p-3" style={{background:'linear-gradient(145deg,rgba(14,29,49,.94),rgba(7,17,31,.98))',border:`1px solid ${accent}33`}}><div className="flex items-start justify-between gap-2"><div><p className="text-[9px] text-slate-500">{label}</p><p className="text-[14px] font-black mt-3" style={{color:accent}}>{value}</p></div><div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{background:`${accent}16`}}><Icon className="w-4 h-4" style={{color:accent}}/></div></div></div>;
-        }
+}

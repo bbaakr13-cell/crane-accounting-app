@@ -1,4 +1,4 @@
-// Live driver storage, independent of the copy-only migration laboratory.
+// Live driver storage in IndexedDB (always enabled in production).
 export const DRIVER_KEY='crane_drivers_v1';
 export const DRIVER_TRASH_BACKUP_KEY='bakr_pro_driver_trash_snapshot_v1';
 const DB='bakr_drivers_live_v1';
@@ -8,7 +8,8 @@ type Row=Record<string,unknown>&{id:string|number};
 type Photo={id:string;field:Field;value:string};
 type Archive={id:string;payload:Row;originalIndex:number;deletedAt:string};
 type State={revision:number;rows:Row[];trash:Archive[]};
-export const USE_DRIVER_IDB=import.meta.env?.VITE_BAKR_DRIVER_TEST==='1';
+export const USE_DRIVER_IDB=true;
+
 export function validateDriverRows(value:unknown):Row[]{
   if(!Array.isArray(value))throw new Error('سجلات السائقين غير صالحة');
   const ids=new Set<string>();
@@ -75,7 +76,7 @@ function put(tx:IDBTransaction,row:Row){
   for(const field of PHOTO_FIELDS)store.delete([id,field]);
   for(const photo of photos)store.put(photo,[id,photo.field]);
 }
-export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localStorage){
+export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'|'removeItem'>=localStorage){
   async function transaction<T>(fn:(tx:IDBTransaction)=>Promise<T>):Promise<T>{
     const db=await open(name);
     try{
@@ -85,19 +86,29 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
     }finally{db.close();}
   }
   async function load():Promise<State>{
-    return transaction(async tx=>{
-      const existing=await read(tx);if(existing)return existing;
+    let shouldClearLegacy=false;
+    const state=await transaction(async tx=>{
+      const existing=await read(tx);
+      if(existing){
+        if(storage.getItem(DRIVER_KEY)!==null)shouldClearLegacy=true;
+        return existing;
+      }
       const raw=storage.getItem(DRIVER_KEY),rows=validateDriverRows(raw===null?[]:JSON.parse(raw));
       for(const row of rows)put(tx,row);
       tx.objectStore('meta').put({revision:1,order:rows.map(row=>String(row.id))},'state');
       const verified=await read(tx);
       if(!verified||canonical(verified.rows)!==canonical(rows))throw new Error('فشل التحقق من نقل السائقين');
+      if(raw!==null)shouldClearLegacy=true;
       return verified;
     });
+    if(shouldClearLegacy){
+      try{storage.removeItem(DRIVER_KEY);}catch{}
+    }
+    return state;
   }
   async function save(rows:Row[],expectedRevision:number,options:{trash?:Archive[];archiveRemoved?:boolean}={}):Promise<State>{
     const next=validateDriverRows(structuredClone(rows)),incoming=options.trash===undefined?undefined:validateDriverTrash(structuredClone(options.trash));
-    return transaction(async tx=>{
+    const state=await transaction(async tx=>{
       const old=await read(tx);
       if(!old||old.revision!==expectedRevision||old.revision>=Number.MAX_SAFE_INTEGER)throw new Error('تغيرت سجلات السائقين؛ حدّث الصفحة');
       const ids=new Set(next.map(r=>String(r.id))),before=new Map(old.rows.map(r=>[String(r.id),canonical(r)]));
@@ -118,6 +129,8 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
       if(!verified||canonical(verified.rows)!==canonical(next)||canonical(verified.trash)!==canonical(sorted))throw new Error('فشل التحقق من حفظ السائقين');
       return verified;
     });
+    try{storage.removeItem(DRIVER_KEY);}catch{}
+    return state;
   }
   async function restoreTrash(id:string){
     const state=await load(),entry=state.trash.find(x=>x.id===id);
@@ -134,6 +147,5 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>=localS
   return {load,save,restoreTrash,deleteTrash};
 }
 export async function readActiveDrivers<T>():Promise<T[]>{
-  if(USE_DRIVER_IDB)return (await createDriverStore().load()).rows as unknown as T[];
-  return validateDriverRows(JSON.parse(localStorage.getItem(DRIVER_KEY)??'[]')) as unknown as T[];
+  return (await createDriverStore().load()).rows as unknown as T[];
 }

@@ -1,12 +1,11 @@
+import { loadExpenseRecords, saveExpenseRecords } from '@/lib/driverExpenseStore';
 import { readActiveDrivers } from '@/lib/driverStore';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
 import { CalendarDays, Check, ChevronDown, Pencil, Search, Trash2, Truck, UserRound } from 'lucide-react';
 
-// Keep the existing storage keys and record structure. DriversPage-1 reads this key.
-const STORAGE_KEY = 'crane_accounting_driver_equipment_expenses_v1';
 type Driver = { id: number | string; name: string; phone?: string };
 type ExpenseRecord = {
   id: number; date: string; driverId: string; driverName: string;
@@ -28,10 +27,6 @@ const normalizeDigits = (v: string) => v.replace(/[٠-٩]/g, d => String('٠١٢
   .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[,٬]/g, '');
 const fmt = (v: number) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const asMoney = (v: number) => `${fmt(v)} ر.س`;
-function readArray<T>(key: string): T[] {
-  try { const value = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(value) ? value : []; }
-  catch { return []; }
-}
 function driverMovement(r: ExpenseRecord): boolean {
   return r.affectsDriverBalance === true || r.category === 'سلفة / سحب';
 }
@@ -47,7 +42,10 @@ export function DriverEquipmentExpensesPage() {
   const [drivers,setDrivers] = useState<Driver[]>([]);
   const [driverLoadError,setDriverLoadError]=useState('');
   const [equipment, setEquipment] = useState<Equipment[]>([]);
-  const [records, setRecords] = useState<ExpenseRecord[]>(() => readArray<ExpenseRecord>(STORAGE_KEY));
+  const [records, setRecords] = useState<ExpenseRecord[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
   const [mode, setMode] = useState<Mode>('equipment');
   const [driverId, setDriverId] = useState('');
   const [equipmentId, setEquipmentId] = useState('');
@@ -79,6 +77,13 @@ export function DriverEquipmentExpensesPage() {
     refresh();window.addEventListener('focus',refresh);window.addEventListener('bakr-pro-drivers-updated',refresh);
     return()=>{live=false;window.removeEventListener('focus',refresh);window.removeEventListener('bakr-pro-drivers-updated',refresh);};
   },[]);
+  useEffect(() => {
+    let live = true;
+    loadExpenseRecords<ExpenseRecord>().then(snapshot => {
+      if (live) { setRecords(snapshot.rows); setRevision(snapshot.revision); }
+    }).catch(e => { if (live) setError('تعذر تحميل المصروفات: ' + String(e)); });
+    return () => { live = false; };
+  }, []);
   const selectedEquipment = equipment.find(e => String(e.id) === equipmentId);
   const selectedDriver = drivers.find(d => String(d.id) === driverId);
   const today = getToday();
@@ -96,19 +101,19 @@ export function DriverEquipmentExpensesPage() {
     setValue(''); setDate(getToday()); setLocation(''); setNotes(''); setDetails(false); setEditingId(null);
   }
   function selectMode(next: Mode) { clearForm(next); setError(''); setMessage(''); }
-  function persist(next: ExpenseRecord[]): boolean {
+  async function persist(next: ExpenseRecord[]): Promise<boolean> {
+    if (!revision || busy.current) return false;
+    busy.current = true; setSaving(true);
     try {
-      // Persist FIRST: this prevents success messages when local storage is full.
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      setRecords(next);
+      const snapshot = await saveExpenseRecords(next, revision);
+      setRecords(snapshot.rows); setRevision(snapshot.revision);
       return true;
     } catch (e) {
-      console.error('Failed saving driver/equipment expense', e);
-      setError('تعذر الحفظ: مساحة تخزين التطبيق غير كافية. احفظ نسخة احتياطية ولا تمسح بيانات التطبيق.');
+      setError('تعذر الحفظ: ' + String(e));
       return false;
-    }
+    } finally { busy.current = false; setSaving(false); }
   }
-  function saveMovement() {
+  async function saveMovement() {
     setError(''); setMessage('');
     const numeric = Number(normalizeDigits(value.trim()));
     if (!isDate(date)) { setError('اختر تاريخاً صحيحاً.'); return; }
@@ -130,7 +135,7 @@ export function DriverEquipmentExpensesPage() {
       createdAt: old?.createdAt || now, updatedAt: now,
     };
     const next = old ? records.map(r => r.id === old.id ? record : r) : [record, ...records];
-    if (!persist(next)) return;
+    if (!await persist(next)) return;
     clearForm(mode);
     setMessage(old ? 'تم حفظ التعديل بنجاح.' : mode === 'driver' ? 'تم تسجيل السحب أو السلفة في حساب السائق.' : 'تم تسجيل مصروف المعدة بنجاح.');
   }
@@ -143,9 +148,9 @@ export function DriverEquipmentExpensesPage() {
     setDetails(true); setMessage(''); setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  function remove(r: ExpenseRecord) {
+  async function remove(r: ExpenseRecord) {
     if (!window.confirm(`حذف ${r.category} بقيمة ${asMoney(r.amount)}؟`)) return;
-    if (!persist(records.filter(x => x.id !== r.id))) return;
+    if (!await persist(records.filter(x => x.id !== r.id))) return;
     if (editingId === r.id) clearForm();
     setMessage('تم حذف الحركة.'); setError('');
   }
@@ -201,7 +206,7 @@ export function DriverEquipmentExpensesPage() {
             <label><span style={label}>الموقع / الجهة (اختياري)</span><input style={input} value={location} onChange={e => setLocation(e.target.value)} placeholder="مثلاً خميس مشيط" /></label>
             <label><span style={label}>ملاحظات (اختياري)</span><textarea style={{ ...input, height: 78, padding: 12, resize: 'vertical' }} value={notes} onChange={e => setNotes(e.target.value)} placeholder="تفاصيل إضافية إن وجدت" /></label>
           </>}
-          <button type="button" onClick={saveMovement} style={{ ...action, background: '#187449', color: '#fff', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Check size={18} />{editingId ? 'حفظ التعديل' : mode === 'driver' ? 'حفظ السحب / السلفة' : 'حفظ المصروف'}</button>
+          <button type="button" disabled={!revision || saving} onClick={saveMovement} style={{ ...action, background: '#187449', color: '#fff', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Check size={18} />{editingId ? 'حفظ التعديل' : mode === 'driver' ? 'حفظ السحب / السلفة' : 'حفظ المصروف'}</button>
           {editingId !== null && <button type="button" style={{ ...action, background: BG, color: INK, width: '100%' }} onClick={() => { clearForm(); setError(''); }}>إلغاء التعديل</button>}
         </div>
       </section>
@@ -220,8 +225,8 @@ export function DriverEquipmentExpensesPage() {
             </div>
             {(r.notes || r.location) && <div style={{ color: '#67788b', fontSize: 12, marginTop: 6, overflowWrap: 'anywhere' }}>{[r.location, r.notes].filter(Boolean).join(' • ')}</div>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 10 }}>
-              <button type="button" onClick={() => edit(r)} style={{ ...action, height: 34, fontSize: 12, color: '#244b77', background: '#eaf2ff', display: 'flex', alignItems: 'center', gap: 5 }}><Pencil size={14} />تعديل</button>
-              <button type="button" onClick={() => remove(r)} style={{ ...action, height: 34, fontSize: 12, color: '#9d2929', background: '#ffefef', display: 'flex', alignItems: 'center', gap: 5 }}><Trash2 size={14} />حذف</button>
+              <button type="button" disabled={!revision || saving} onClick={() => edit(r)} style={{ ...action, height: 34, fontSize: 12, color: '#244b77', background: '#eaf2ff', display: 'flex', alignItems: 'center', gap: 5 }}><Pencil size={14} />تعديل</button>
+              <button type="button" disabled={!revision || saving} onClick={() => remove(r)} style={{ ...action, height: 34, fontSize: 12, color: '#9d2929', background: '#ffefef', display: 'flex', alignItems: 'center', gap: 5 }}><Trash2 size={14} />حذف</button>
             </div>
           </div>)}
         </div>

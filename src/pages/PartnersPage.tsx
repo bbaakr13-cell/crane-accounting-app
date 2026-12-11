@@ -1,10 +1,12 @@
 // BAKR PRO - Partners Account Page
-// Full version: manual/automatic income, custom percentages, saved settlements, PDF save/share.
+// Full version: manual/automatic income, custom percentages, saved settlements in IndexedDB, PDF save/share.
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Save, Trash2, Users, RefreshCw, Truck, Wallet, TrendingUp, TrendingDown, FileText, Share2, FolderOpen, X, Pencil } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
+import { loadExpenseRecords } from '@/lib/driverExpenseStore';
+import { readAppState, writeAppState } from '@/lib/appStateStore';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -13,7 +15,7 @@ import { Share } from '@capacitor/share';
 type IncomeMode = 'auto' | 'manual';
 type Partner = { id:string; name:string; percentage:number; paid:number; notes:string };
 type DayRow = { day:number; tripPrice?:number; expenseAmount?:number };
-type ExternalExpenseRecord = { date?:string; equipmentId?:string; amount?:number };
+type ExternalExpenseRecord = { id:number; date?:string; equipmentId?:string; amount:number; affectsDriverBalance?:boolean; category?:string };
 type SavedSettlement = {
  id:string; createdAt:string; updatedAt?:string; equipmentId:string; equipmentName:string; year:number; month:number;
  incomeMode:IncomeMode; manualIncome:number; monthlyIncome:number; monthlyManualExpenses:number; linkedExpenses:number;
@@ -22,7 +24,6 @@ type SavedSettlement = {
 
 const STORAGE_KEY='bakr_pro_partner_settlements_v3';
 const OLD_STORAGE_KEY='bakr_pro_partner_settlements_v2';
-const EXTERNAL_EXPENSE_KEY='crane_accounting_driver_equipment_expenses_v1';
 const monthNames=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const n=(v:any)=>Number.isFinite(Number(v))?Number(v):0;
 const money=(v:number)=>`${n(v).toLocaleString('en-US',{maximumFractionDigits:2})} ر.س`;
@@ -32,6 +33,7 @@ function getDateParts(v:string){const p=String(v||'').split('-');if(p.length<3)r
 
 export function PartnersPage(){
  const now=new Date();
+ const busyRef=useRef(false);
  const [equipmentList,setEquipmentList]=useState<Equipment[]>([]); const [equipmentId,setEquipmentId]=useState(''); const [equipmentLoading,setEquipmentLoading]=useState(true);
  const [year,setYear]=useState(now.getFullYear()); const [month,setMonth]=useState(now.getMonth());
  const [incomeMode,setIncomeMode]=useState<IncomeMode>('auto'); const [manualIncome,setManualIncome]=useState(0);
@@ -42,11 +44,41 @@ export function PartnersPage(){
  useEffect(()=>{let cancelled=false;(async()=>{try{setEquipmentLoading(true);const result=await fetchEquipment();if(cancelled)return;const list=Array.isArray(result)?result:[];setEquipmentList(list);if(list.length)setEquipmentId(String(list[0].id));}catch(e){console.error(e)}finally{if(!cancelled)setEquipmentLoading(false)}})();return()=>{cancelled=true}},[]);
  const selectedEquipment=useMemo(()=>equipmentList.find(i=>String(i.id)===String(equipmentId))||null,[equipmentList,equipmentId]); const equipmentName=selectedEquipment?.name||'';
 
- function loadSavedSettlements(){try{const raw=localStorage.getItem(STORAGE_KEY)||localStorage.getItem(OLD_STORAGE_KEY);const p=raw?JSON.parse(raw):[];setSavedSettlements(Array.isArray(p)?p.map((x:any)=>({...x,incomeMode:x.incomeMode==='manual'?'manual':'auto',manualIncome:n(x.manualIncome)})):[])}catch{setSavedSettlements([])}}
- useEffect(()=>loadSavedSettlements(),[]);
+ async function loadSavedSettlements(){
+  try{
+   let p=await readAppState<any[]|null>(STORAGE_KEY,null);
+   if(!p){p=await readAppState<any[]|null>(OLD_STORAGE_KEY,null);}
+   const list=Array.isArray(p)?p.map((x:any)=>({...x,incomeMode:x.incomeMode==='manual'?'manual':'auto',manualIncome:n(x.manualIncome)})):[];
+   setSavedSettlements(list);
+  }catch{setSavedSettlements([])}
+ }
+ useEffect(()=>{void loadSavedSettlements();},[]);
 
- function loadMonthlyAccount(){if(!equipmentId){setMonthlyIncome(0);setMonthlyManualExpenses(0);setLinkedExpenses(0);return}try{setLoadingAccount(true);const raw=localStorage.getItem(`monthly-ledger-v3-${equipmentId}-${year}-${month}`);let rows:DayRow[]=[];if(raw){const p=JSON.parse(raw);if(Array.isArray(p))rows=p}setMonthlyIncome(rows.reduce((s,r)=>s+n(r.tripPrice),0));setMonthlyManualExpenses(rows.reduce((s,r)=>s+n(r.expenseAmount),0));let ext:ExternalExpenseRecord[]=[];const er=localStorage.getItem(EXTERNAL_EXPENSE_KEY);if(er){const p=JSON.parse(er);if(Array.isArray(p))ext=p}setLinkedExpenses(ext.reduce((s,e)=>{if(String(e.equipmentId||'')!==String(equipmentId))return s;const d=getDateParts(e.date||'');return d&&d.year===year&&d.month===month+1?s+n(e.amount):s},0));}catch(e){console.error(e);setMonthlyIncome(0);setMonthlyManualExpenses(0);setLinkedExpenses(0)}finally{setLoadingAccount(false)}}
- useEffect(()=>loadMonthlyAccount(),[equipmentId,year,month]);
+ async function loadMonthlyAccount(){
+  if(!equipmentId){setMonthlyIncome(0);setMonthlyManualExpenses(0);setLinkedExpenses(0);return}
+  try{
+   setLoadingAccount(true);
+   const ledgerKey=`monthly-ledger-v3-${equipmentId}-${year}-${month}`;
+   const p=await readAppState<DayRow[]>(ledgerKey,[]);
+   const rows=Array.isArray(p)?p:[];
+   setMonthlyIncome(rows.reduce((s,r)=>s+n(r.tripPrice),0));
+   setMonthlyManualExpenses(rows.reduce((s,r)=>s+n(r.expenseAmount),0));
+   const snap=await loadExpenseRecords<ExternalExpenseRecord>(false);
+   const ext=Array.isArray(snap.rows)?snap.rows:[];
+   setLinkedExpenses(ext.reduce((s,e)=>{
+    if(String(e.equipmentId||'')!==String(equipmentId))return s;
+    if(e.affectsDriverBalance===true||e.category==='سلفة / سحب')return s;
+    const d=getDateParts(e.date||'');
+    return d&&d.year===year&&d.month===month+1?s+n(e.amount):s;
+   },0));
+  }catch(e){console.error(e);setMonthlyIncome(0);setMonthlyManualExpenses(0);setLinkedExpenses(0)}finally{setLoadingAccount(false)}
+ }
+ useEffect(()=>{
+  void loadMonthlyAccount();
+  const onExpenseUpdated=()=>{void loadMonthlyAccount();};
+  window.addEventListener('driver-equipment-expenses-updated',onExpenseUpdated);
+  return()=>window.removeEventListener('driver-equipment-expenses-updated',onExpenseUpdated);
+ },[equipmentId,year,month]);
 
  const effectiveIncome=incomeMode==='manual'?manualIncome:monthlyIncome; const totalExpenses=monthlyManualExpenses+linkedExpenses+additionalExpenses; const distributable=effectiveIncome-totalExpenses;
  const percentageTotal=useMemo(()=>partners.reduce((s,p)=>s+n(p.percentage),0),[partners]); const distributed=useMemo(()=>partners.reduce((s,p)=>s+distributable*(n(p.percentage)/100),0),[partners,distributable]); const difference=distributable-distributed;
@@ -54,10 +86,34 @@ export function PartnersPage(){
  function distributeEqually(){if(!partners.length)return;const base=Number((100/partners.length).toFixed(4));let used=0;setPartners(partners.map((p,i)=>{const percentage=i===partners.length-1?Number((100-used).toFixed(4)):base;used+=percentage;return{...p,percentage}}))}
  function validateAccount(){if(!equipmentId){alert('اختر المعدة أو الكرين');return false}if(!partners.length){alert('أضف شريكاً واحداً على الأقل');return false}if(partners.some(p=>!p.name.trim())){alert('أدخل أسماء جميع الشركاء');return false}if(Math.abs(percentageTotal-100)>.01){alert(`مجموع نسب الشركاء يجب أن يكون 100%.\nالمجموع الحالي: ${percentageTotal.toFixed(2)}%`);return false}return true}
  function createRecord():SavedSettlement{return{id:editingId||String(Date.now()),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),equipmentId,equipmentName,year,month,incomeMode,manualIncome,monthlyIncome,monthlyManualExpenses,linkedExpenses,additionalExpenses,totalExpenses,distributable,partners:partners.map(p=>({...p}))}}
- function saveSettlement(){if(!validateAccount())return;const record=createRecord();let list=[...savedSettlements];const idx=list.findIndex(x=>x.id===record.id);if(idx>=0)list[idx]={...record,createdAt:list[idx].createdAt};else list=[record,...list];localStorage.setItem(STORAGE_KEY,JSON.stringify(list));setSavedSettlements(list);setEditingId(record.id);alert('تم حفظ حساب الشركاء بنجاح')}
+ async function saveSettlement(){
+  if(busyRef.current||!validateAccount())return;
+  busyRef.current=true;
+  try{
+   const record=createRecord();
+   const existing=await readAppState<SavedSettlement[]>(STORAGE_KEY,savedSettlements);
+   let list=Array.isArray(existing)?[...existing]:[];
+   const idx=list.findIndex(x=>x.id===record.id);
+   if(idx>=0)list[idx]={...record,createdAt:list[idx].createdAt};
+   else list=[record,...list];
+   await writeAppState(STORAGE_KEY,list);
+   setSavedSettlements(list);
+   setEditingId(record.id);
+   alert('تم حفظ حساب الشركاء بنجاح');
+  }catch(e){console.error(e);alert('تعذر حفظ حساب الشركاء')}finally{busyRef.current=false}
+ }
  function openSettlement(i:SavedSettlement){setEditingId(i.id);setEquipmentId(String(i.equipmentId));setYear(i.year);setMonth(i.month);setIncomeMode(i.incomeMode==='manual'?'manual':'auto');setManualIncome(n(i.manualIncome));setMonthlyIncome(n(i.monthlyIncome));setMonthlyManualExpenses(n(i.monthlyManualExpenses));setLinkedExpenses(n(i.linkedExpenses));setAdditionalExpenses(n(i.additionalExpenses));setPartners(i.partners?.map(p=>({...p,id:p.id||`${Date.now()}-${Math.random()}`}))||[]);setHistoryOpen(false);window.scrollTo({top:0,behavior:'smooth'})}
- function deleteSettlement(id:string){if(!confirm('هل تريد حذف حساب الشركاء المحفوظ؟'))return;const next=savedSettlements.filter(x=>x.id!==id);localStorage.setItem(STORAGE_KEY,JSON.stringify(next));setSavedSettlements(next);if(editingId===id)setEditingId(null)}
- function newSettlement(){setEditingId(null);setIncomeMode('auto');setManualIncome(0);setAdditionalExpenses(0);setPartners([makePartner(),makePartner(),makePartner()]);loadMonthlyAccount()}
+ async function deleteSettlement(id:string){
+  if(busyRef.current||!confirm('هل تريد حذف حساب الشركاء المحفوظ؟'))return;
+  busyRef.current=true;
+  try{
+   const next=savedSettlements.filter(x=>x.id!==id);
+   await writeAppState(STORAGE_KEY,next);
+   setSavedSettlements(next);
+   if(editingId===id)setEditingId(null);
+  }catch(e){console.error(e);alert('تعذر حذف التسوية')}finally{busyRef.current=false}
+ }
+ function newSettlement(){setEditingId(null);setIncomeMode('auto');setManualIncome(0);setAdditionalExpenses(0);setPartners([makePartner(),makePartner(),makePartner()]);void loadMonthlyAccount()}
 
  async function buildPdf(){
   if(!validateAccount()) return null;
@@ -84,7 +140,6 @@ export function PartnersPage(){
     .hero{height:168px;background:linear-gradient(120deg,#03182e 0%,#062846 58%,#0a3558 100%);color:white;padding:26px 34px;position:relative;overflow:hidden;border-bottom:7px solid #f5a623}
     .hero:after{content:'';position:absolute;left:-80px;bottom:-130px;width:410px;height:270px;border:3px solid rgba(245,166,35,.25);transform:rotate(-12deg);border-radius:50%}
     .brand{position:absolute;left:34px;top:30px;text-align:left;direction:ltr}.brand-main{font-size:34px;font-weight:900;letter-spacing:1px}.brand-main span{color:#f5a623}.brand-sub{font-size:13px;font-weight:800;letter-spacing:2px;margin-top:5px;color:#f5a623}
-    
     .title{position:absolute;right:35px;top:24px;text-align:right}.title h1{font-size:30px;margin:0 0 4px;font-weight:900}.title .en{font-size:17px;letter-spacing:.7px;color:#dce8f2}.title .line{width:145px;height:3px;background:#f5a623;margin:12px 0 10px auto}.title .slogan{font-size:13px;color:#f5c96e;font-weight:700}
     .meta{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:18px 28px 10px}.meta-card{background:#f5f8fc;border:1px solid #edf1f6;border-radius:12px;padding:12px;text-align:center;min-height:66px}.meta-label{font-size:10px;color:#66778a;margin-bottom:7px}.meta-value{font-size:13px;font-weight:900;color:#10233d}
     .section{margin:8px 28px 0}.section-title{background:linear-gradient(90deg,#062846,#0b3c62);color:white;border-radius:8px;padding:10px 16px;font-size:16px;font-weight:900;display:flex;justify-content:space-between;align-items:center}.section-title small{font-size:10px;font-weight:500;opacity:.9;direction:ltr}
@@ -163,16 +218,16 @@ export function PartnersPage(){
 
  return <AppLayout><div dir="rtl" style={{padding:16,paddingBottom:120,color:'#fff'}}>
   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><div><h1 style={{margin:0,fontSize:26}}>حساب الشركاء</h1><p style={{color:'#94a3b8',fontSize:11}}>توزيع صافي حساب الكرين على الشركاء</p></div><Users size={28} color="#60a5fa"/></div>
-  <button style={{...btn,width:'100%',marginTop:12}} onClick={()=>{loadSavedSettlements();setHistoryOpen(true)}}><FolderOpen size={17}/> الحسابات المحفوظة ({savedSettlements.length})</button>
+  <button style={{...btn,width:'100%',marginTop:12}} onClick={()=>{void loadSavedSettlements();setHistoryOpen(true)}}><FolderOpen size={17}/> الحسابات المحفوظة ({savedSettlements.length})</button>
   <section style={{...cardStyle,marginTop:12}}><div><Truck size={17} color="#fbbf24"/> <b>المعدة / الكرين</b></div><select value={equipmentId} onChange={e=>setEquipmentId(e.target.value)} disabled={equipmentLoading} style={{...inputStyle,marginTop:8}}>{!equipmentList.length&&<option value="">لا توجد معدات</option>}{equipmentList.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><select value={month} onChange={e=>setMonth(n(e.target.value))} style={inputStyle}>{monthNames.map((x,i)=><option key={x} value={i}>{x}</option>)}</select><input type="number" value={year} onChange={e=>setYear(n(e.target.value))} style={inputStyle}/></div></section>
-  <section style={{...cardStyle,marginTop:12}}><b>مصدر الدخل</b><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><button style={btn} onClick={()=>setIncomeMode('auto')}>تلقائي</button><button style={btn} onClick={()=>setIncomeMode('manual')}>مبلغ يدوي</button></div>{incomeMode==='auto'?<><div style={{textAlign:'center',marginTop:10,color:'#4ade80',fontWeight:900,fontSize:20}}>{money(monthlyIncome)}</div><button style={{...btn,width:'100%',marginTop:8}} onClick={loadMonthlyAccount}><RefreshCw size={16}/> {loadingAccount?'جاري...':'تحديث الآن'}</button></>:<input type="number" inputMode="decimal" value={manualIncome||''} onChange={e=>setManualIncome(n(e.target.value))} placeholder="اكتب مبلغ الدخل" style={{...inputStyle,marginTop:10,fontSize:17}}/>}</section>
+  <section style={{...cardStyle,marginTop:12}}><b>مصدر الدخل</b><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><button style={btn} onClick={()=>setIncomeMode('auto')}>تلقائي</button><button style={btn} onClick={()=>setIncomeMode('manual')}>مبلغ يدوي</button></div>{incomeMode==='auto'?<><div style={{textAlign:'center',marginTop:10,color:'#4ade80',fontWeight:900,fontSize:20}}>{money(monthlyIncome)}</div><button style={{...btn,width:'100%',marginTop:8}} onClick={()=>void loadMonthlyAccount()}><RefreshCw size={16}/> {loadingAccount?'جاري...':'تحديث الآن'}</button></>:<input type="number" inputMode="decimal" value={manualIncome||''} onChange={e=>setManualIncome(n(e.target.value))} placeholder="اكتب مبلغ الدخل" style={{...inputStyle,marginTop:10,fontSize:17}}/>}</section>
   <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:12}}><Summary label="إجمالي الدخل" value={money(effectiveIncome)} color="#4ade80" icon={<TrendingUp size={17}/>}/><Summary label="مصاريف الحساب الشهري" value={money(monthlyManualExpenses)} color="#fb7185" icon={<TrendingDown size={17}/>}/><Summary label="مصاريف السواقين والمعدات" value={money(linkedExpenses)} color="#fb923c"/><Summary label="إجمالي المصاريف" value={money(totalExpenses)} color="#f87171"/></div>
   <section style={{...cardStyle,marginTop:12}}><label style={{fontSize:11,color:'#94a3b8'}}>مصاريف إضافية خاصة بالشراكة</label><input type="number" value={additionalExpenses||''} onChange={e=>setAdditionalExpenses(n(e.target.value))} style={{...inputStyle,marginTop:7}}/></section>
   <section style={{...cardStyle,marginTop:12,textAlign:'center'}}><Wallet size={25} color="#60a5fa"/><div style={{fontSize:11,color:'#94a3b8'}}>صافي المبلغ القابل للتوزيع</div><div style={{fontSize:25,fontWeight:900,color:distributable>=0?'#4ade80':'#fb7185'}}>{money(distributable)}</div></section>
   <section style={{...cardStyle,marginTop:12}}><div style={{display:'flex',justifyContent:'space-between'}}><div><b>الشركاء</b><div style={{fontSize:11,color:'#fbbf24'}}>مجموع النسب: {percentageTotal.toFixed(2)}%</div></div><button style={btn} onClick={distributeEqually}>توزيع متساوي</button></div>{partners.map((p,index)=>{const due=distributable*p.percentage/100,remaining=due-p.paid;return <div key={p.id} style={{padding:10,border:'1px solid rgba(255,255,255,.08)',borderRadius:14,marginTop:10}}><div style={{display:'flex',justifyContent:'space-between'}}><b>الشريك {index+1}</b>{partners.length>1&&<button onClick={()=>setPartners(old=>old.filter(x=>x.id!==p.id))} style={{background:'transparent',border:0,color:'#fb7185'}}><Trash2 size={17}/></button>}</div><input placeholder="اسم الشريك" value={p.name} onChange={e=>updatePartner(p.id,'name',e.target.value)} style={{...inputStyle,marginTop:8}}/><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><input type="number" placeholder="النسبة %" value={p.percentage||''} onChange={e=>updatePartner(p.id,'percentage',e.target.value)} style={inputStyle}/><input type="number" placeholder="السحوبات / المدفوع" value={p.paid||''} onChange={e=>updatePartner(p.id,'paid',e.target.value)} style={inputStyle}/></div><input placeholder="ملاحظات" value={p.notes} onChange={e=>updatePartner(p.id,'notes',e.target.value)} style={{...inputStyle,marginTop:8}}/><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><Summary label="المستحق" value={money(due)} color="#4ade80" small/><Summary label="المتبقي" value={money(remaining)} color="#fbbf24" small/></div></div>})}<button style={{...btn,width:'100%',marginTop:10}} onClick={()=>setPartners(old=>[...old,makePartner()])}><Plus size={17}/> إضافة شريك</button></section>
   <div style={{marginTop:12}}><Summary label="فارق التوزيع" value={money(difference)} color={Math.abs(difference)<.01?'#4ade80':'#fbbf24'}/></div>
-  <div style={{display:'grid',gap:8,marginTop:12}}><button style={{...btn,background:'#0f5fb7',color:'#fff'}} onClick={saveSettlement}><Save size={18}/> {editingId?'حفظ التعديلات':'حفظ حساب الشركاء'}</button><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}><button style={btn} disabled={savingPdf} onClick={savePdf}><FileText size={17}/> حفظ PDF</button><button style={btn} disabled={savingPdf} onClick={sharePdf}><Share2 size={17}/> مشاركة PDF</button></div><button style={btn} onClick={newSettlement}>+ حساب شراكة جديد</button></div>
-  {historyOpen&&<div style={{position:'fixed',inset:0,zIndex:99999,background:'rgba(2,6,15,.96)',overflowY:'auto',padding:18}}><div style={{maxWidth:430,margin:'0 auto'}}><div style={{display:'flex',justifyContent:'space-between'}}><h2>الحسابات المحفوظة</h2><button style={btn} onClick={()=>setHistoryOpen(false)}><X size={18}/></button></div>{!savedSettlements.length?<p>لا توجد حسابات محفوظة</p>:savedSettlements.map(i=><div key={i.id} style={{...cardStyle,marginTop:8}}><b>{i.equipmentName||'كرين'} — {monthNames[i.month]} {i.year}</b><div style={{color:'#4ade80',marginTop:5}}>{money(i.distributable)}</div><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><button style={btn} onClick={()=>openSettlement(i)}><Pencil size={15}/> فتح وتعديل</button><button style={{...btn,color:'#fb7185'}} onClick={()=>deleteSettlement(i.id)}><Trash2 size={15}/> حذف</button></div></div>)}</div></div>}
+  <div style={{display:'grid',gap:8,marginTop:12}}><button style={{...btn,background:'#0f5fb7',color:'#fff'}} onClick={()=>void saveSettlement()}><Save size={18}/> {editingId?'حفظ التعديلات':'حفظ حساب الشركاء'}</button><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}><button style={btn} disabled={savingPdf} onClick={savePdf}><FileText size={17}/> حفظ PDF</button><button style={btn} disabled={savingPdf} onClick={sharePdf}><Share2 size={17}/> مشاركة PDF</button></div><button style={btn} onClick={newSettlement}>+ حساب شراكة جديد</button></div>
+  {historyOpen&&<div style={{position:'fixed',inset:0,zIndex:99999,background:'rgba(2,6,15,.96)',overflowY:'auto',padding:18}}><div style={{maxWidth:430,margin:'0 auto'}}><div style={{display:'flex',justifyContent:'space-between'}}><h2>الحسابات المحفوظة</h2><button style={btn} onClick={()=>setHistoryOpen(false)}><X size={18}/></button></div>{!savedSettlements.length?<p>لا توجد حسابات محفوظة</p>:savedSettlements.map(i=><div key={i.id} style={{...cardStyle,marginTop:8}}><b>{i.equipmentName||'كرين'} — {monthNames[i.month]} {i.year}</b><div style={{color:'#4ade80',marginTop:5}}>{money(i.distributable)}</div><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><button style={btn} onClick={()=>openSettlement(i)}><Pencil size={15}/> فتح وتعديل</button><button style={{...btn,color:'#fb7185'}} onClick={()=>void deleteSettlement(i.id)}><Trash2 size={15}/> حذف</button></div></div>)}</div></div>}
  </div></AppLayout>
 }
 
