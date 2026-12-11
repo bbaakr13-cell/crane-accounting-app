@@ -14,8 +14,6 @@ import {
   Trash2,
   AlertTriangle,
   Receipt,
-  ArrowDownLeft,
-  ArrowUpLeft,
   FolderOpen,
   Image as ImageIcon,
   FilePlus2,
@@ -28,7 +26,6 @@ import {
   CheckCircle2,
   ClipboardList,
   CalendarDays,
-  ChevronLeft,
   RefreshCw,
 } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
@@ -44,6 +41,8 @@ import {
   deleteEquipment,
 } from '@/lib/equipment';
 import { fetchEquipmentStats, type EquipmentStats } from '@/lib/transactions';
+import { loadExpenseRecords } from '@/lib/driverExpenseStore';
+import { readAppState, writeAppState } from '@/lib/appStateStore';
 import { formatSAR } from '@/lib/format';
 import jsPDF from 'jspdf';
 import { Directory, Filesystem } from '@capacitor/filesystem';
@@ -51,8 +50,8 @@ import { Share } from '@capacitor/share';
 
 type FleetMovement = { id: string; date: string; label: string; amount: number; kind: 'work' | 'expense'; subtitle: string };
 
-// Read-only: never rewrite the existing source records.
-function loadFleetMovements(equipmentId: string): FleetMovement[] {
+// Read-only from unified IndexedDB + trips list: never rewrite source records.
+async function loadFleetMovements(equipmentId: string): Promise<FleetMovement[]> {
   if (!equipmentId) return [];
   const read = (key: string): any[] => {
     try {
@@ -68,7 +67,11 @@ function loadFleetMovements(equipmentId: string): FleetMovement[] {
       amount: Number(r.price || 0), kind: 'work' as const,
       subtitle: [r.client, r.site].filter(Boolean).join(' • '),
     }));
-  const expenses: FleetMovement[] = read('crane_accounting_driver_equipment_expenses_v1')
+  const expenseSnap = await loadExpenseRecords<{
+    id: number; date?: string; equipmentId?: string; category?: string;
+    amount: number; notes?: string; location?: string; affectsDriverBalance?: boolean;
+  }>(false);
+  const expenses: FleetMovement[] = (Array.isArray(expenseSnap.rows) ? expenseSnap.rows : [])
     .filter((r) => String(r.equipmentId) === equipmentId && r.affectsDriverBalance !== true && r.category !== 'سلفة / سحب')
     .map((r) => ({
       id: `e-${r.id}`, date: String(r.date || ''),
@@ -92,19 +95,33 @@ export function EquipmentDetailPage() {
   const [showAllMovements, setShowAllMovements] = useState(false);
 
   useEffect(() => {
+    let active = true;
     async function load() {
       if (!id) return;
       try {
-        const [eq, st] = await Promise.all([fetchEquipmentById(id), fetchEquipmentStats(id)]);
+        const [eq, st, movs] = await Promise.all([
+          fetchEquipmentById(id),
+          fetchEquipmentStats(id),
+          loadFleetMovements(id),
+        ]);
+        if (!active) return;
         setEquipment(eq);
         setStats(st);
-        setFleetMovements(loadFleetMovements(id));
+        setFleetMovements(movs);
       } catch {
-        setEquipment(null);
+        if (active) setEquipment(null);
       }
-      setLoading(false);
+      if (active) setLoading(false);
     }
-    load();
+    void load();
+    const refreshMovements = () => {
+      if (id) void loadFleetMovements(id).then(m => { if (active) setFleetMovements(m); });
+    };
+    window.addEventListener('driver-equipment-expenses-updated', refreshMovements);
+    return () => {
+      active = false;
+      window.removeEventListener('driver-equipment-expenses-updated', refreshMovements);
+    };
   }, [id]);
 
   async function handleDelete() {
@@ -251,8 +268,7 @@ export function EquipmentDetailPage() {
           </Card>
         </div>
 
-        {/* FLEET 360: only the operations saved by the dedicated trip/expense screens.
-            These are shown separately and never merged into the legacy summary cards. */}
+        {/* FLEET 360: only the operations saved by the dedicated trip/expense screens. */}
         <section id="fleet-360-movements" className="mb-4 rounded-[22px] border border-white/10 bg-[#0c1a2e] p-3.5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -262,7 +278,7 @@ export function EquipmentDetailPage() {
                 <p className="text-[10px] text-slate-400">مشاوير • يوميات • مصروفات مسجلة</p>
               </div>
             </div>
-            <button type="button" onClick={() => setFleetMovements(loadFleetMovements(String(equipment.id)))} className="rounded-xl border border-white/10 bg-white/5 p-2" aria-label="تحديث سجل العمليات"><RefreshCw className="h-4 w-4 text-amber-300" /></button>
+            <button type="button" onClick={() => void loadFleetMovements(String(equipment.id)).then(setFleetMovements)} className="rounded-xl border border-white/10 bg-white/5 p-2" aria-label="تحديث سجل العمليات"><RefreshCw className="h-4 w-4 text-amber-300" /></button>
           </div>
           <div className="grid grid-cols-2 gap-2 mb-3">
             <div className="rounded-xl border border-emerald-400/15 bg-emerald-500/5 p-3">
@@ -388,14 +404,6 @@ function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function dataUrlToBytes(dataUrl: string) {
-  const base64 = dataUrl.split(',')[1] || '';
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
 function bytesToBase64(bytes: Uint8Array) {
   let binary = '';
   const chunk = 0x8000;
@@ -405,19 +413,17 @@ function bytesToBase64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
-function loadEquipmentDocuments(equipmentId: string): EquipmentDocument[] {
+async function loadEquipmentDocuments(equipmentId: string): Promise<EquipmentDocument[]> {
   try {
-    const raw = localStorage.getItem(documentsStorageKey(equipmentId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed = await readAppState<EquipmentDocument[]>(documentsStorageKey(equipmentId), []);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-function saveEquipmentDocuments(equipmentId: string, docs: EquipmentDocument[]) {
-  localStorage.setItem(documentsStorageKey(equipmentId), JSON.stringify(docs));
+async function saveEquipmentDocuments(equipmentId: string, docs: EquipmentDocument[]) {
+  await writeAppState(documentsStorageKey(equipmentId), docs);
 }
 
 function createCoverImage(equipmentName: string, docs: EquipmentDocument[]) {
@@ -486,7 +492,6 @@ function createCoverImage(equipmentName: string, docs: EquipmentDocument[]) {
 }
 
 async function buildMergedPdf(equipmentName: string, docs: EquipmentDocument[]) {
-  // Uses jsPDF, which is already used by BAAKR PRO. No pdf-lib dependency.
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4', compress: true });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -497,8 +502,6 @@ async function buildMergedPdf(equipmentName: string, docs: EquipmentDocument[]) 
   for (const doc of docs) {
     pdf.addPage();
 
-    // Browser jsPDF cannot import existing PDF pages by itself. Keep the app build-safe
-    // and show a clear placeholder page for uploaded PDF documents.
     if (doc.mimeType === 'application/pdf' || doc.fileName.toLowerCase().endsWith('.pdf')) {
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(20);
@@ -545,19 +548,31 @@ function EquipmentDocumentsPanel({
   onClose: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [docs, setDocs] = useState<EquipmentDocument[]>(() => loadEquipmentDocuments(equipmentId));
+  const [docs, setDocs] = useState<EquipmentDocument[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<{ group: DocumentGroup; title: string } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    saveEquipmentDocuments(equipmentId, docs);
-    setSelected((current) => current.filter((id) => docs.some((d) => d.id === id)));
-  }, [docs, equipmentId]);
+    let active = true;
+    void loadEquipmentDocuments(equipmentId).then((list) => {
+      if (!active) return;
+      setDocs(list);
+      setSelected(list.map((d) => d.id));
+      setLoaded(true);
+    });
+    return () => { active = false; };
+  }, [equipmentId]);
 
   useEffect(() => {
-    setSelected(docs.map((d) => d.id));
-  }, []);
+    if (!loaded) return;
+    void saveEquipmentDocuments(equipmentId, docs).catch((e) => {
+      console.error('خطأ في حفظ مستندات المعدة في IndexedDB:', e);
+      alert('تعذر حفظ المستند في قاعدة البيانات');
+    });
+    setSelected((current) => current.filter((id) => docs.some((d) => d.id === id)));
+  }, [docs, equipmentId, loaded]);
 
   function existing(group: DocumentGroup, title: string) {
     return docs.find((d) => d.group === group && d.title === title);
@@ -738,7 +753,7 @@ function EquipmentDocumentsPanel({
         <section className="mb-5">
           <div className="flex items-center gap-2 mb-3">
             <div className="w-9 h-9 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center"><Truck className="w-4 h-4 text-orange-300" /></div>
-            <div><h3 className="text-white font-black text-sm">مستندات الكرين</h3><p className="text-[10px] text-slate-500">كل مستند يقبل صورة أو PDF</p></div>
+            <div><h3 className="text-white font-black text-sm">مستندات الكرين</h3><p className="text-[10px] text-slate-500">كل مستند يقبل صورة أو PDF • محفوظ في IndexedDB</p></div>
           </div>
           <div className="space-y-2">
             {DEFAULT_CRANE_DOCS.map((title) => renderCard('crane', title))}
