@@ -76,11 +76,20 @@ function put(tx:IDBTransaction,row:Row){
   for(const field of PHOTO_FIELDS)store.delete([id,field]);
   for(const photo of photos)store.put(photo,[id,photo.field]);
 }
-export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>&Partial<Pick<Storage,'removeItem'>>=localStorage){
+export function createDriverStore(name=DB,storage?:Partial<Pick<Storage,'getItem'|'removeItem'>>|null){
+  const activeStorage=storage===undefined?(typeof localStorage!=='undefined'?localStorage:null):storage;
+  function readLegacyRaw():string|null{
+    try{
+      if(activeStorage&&typeof activeStorage.getItem==='function'){
+        return activeStorage.getItem(DRIVER_KEY);
+      }
+    }catch{}
+    return null;
+  }
   function clearLegacyKey(){
     try{
-      if(typeof storage?.removeItem==='function'){
-        storage.removeItem(DRIVER_KEY);
+      if(activeStorage&&typeof activeStorage.removeItem==='function'){
+        activeStorage.removeItem(DRIVER_KEY);
       }
     }catch{}
   }
@@ -97,10 +106,10 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>&Partia
     const state=await transaction(async tx=>{
       const existing=await read(tx);
       if(existing){
-        if(storage.getItem(DRIVER_KEY)!==null)shouldClearLegacy=true;
+        if(readLegacyRaw()!==null)shouldClearLegacy=true;
         return existing;
       }
-      const raw=storage.getItem(DRIVER_KEY),rows=validateDriverRows(raw===null?[]:JSON.parse(raw));
+      const raw=readLegacyRaw(),rows=validateDriverRows(raw===null?[]:JSON.parse(raw));
       for(const row of rows)put(tx,row);
       tx.objectStore('meta').put({revision:1,order:rows.map(row=>String(row.id))},'state');
       const verified=await read(tx);
