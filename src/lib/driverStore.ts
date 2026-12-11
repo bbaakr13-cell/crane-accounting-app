@@ -76,7 +76,14 @@ function put(tx:IDBTransaction,row:Row){
   for(const field of PHOTO_FIELDS)store.delete([id,field]);
   for(const photo of photos)store.put(photo,[id,photo.field]);
 }
-export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'|'removeItem'>=localStorage){
+export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'>&Partial<Pick<Storage,'removeItem'>>=localStorage){
+  function clearLegacyKey(){
+    try{
+      if(typeof storage?.removeItem==='function'){
+        storage.removeItem(DRIVER_KEY);
+      }
+    }catch{}
+  }
   async function transaction<T>(fn:(tx:IDBTransaction)=>Promise<T>):Promise<T>{
     const db=await open(name);
     try{
@@ -101,9 +108,7 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'|'remove
       if(raw!==null)shouldClearLegacy=true;
       return verified;
     });
-    if(shouldClearLegacy){
-      try{storage.removeItem(DRIVER_KEY);}catch{}
-    }
+    if(shouldClearLegacy)clearLegacyKey();
     return state;
   }
   async function save(rows:Row[],expectedRevision:number,options:{trash?:Archive[];archiveRemoved?:boolean}={}):Promise<State>{
@@ -129,7 +134,7 @@ export function createDriverStore(name=DB,storage:Pick<Storage,'getItem'|'remove
       if(!verified||canonical(verified.rows)!==canonical(next)||canonical(verified.trash)!==canonical(sorted))throw new Error('فشل التحقق من حفظ السائقين');
       return verified;
     });
-    try{storage.removeItem(DRIVER_KEY);}catch{}
+    clearLegacyKey();
     return state;
   }
   async function restoreTrash(id:string){

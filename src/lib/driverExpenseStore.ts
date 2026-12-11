@@ -144,9 +144,11 @@ async function runTransaction<T extends ExpenseRow>(options?: {
       tx.oncomplete = () => {
         if (migratedFromLocal) {
           try {
-            localStorage.removeItem(EXPENSE_STORAGE_KEY);
+            if (typeof localStorage?.removeItem === 'function') {
+              localStorage.removeItem(EXPENSE_STORAGE_KEY);
+            }
           } catch {
-            // تجاهل أي خطأ في تنظيف المفتاح القديم بعد نجاح النقل
+            // تجاهل
           }
         }
         resolve(result);
@@ -183,7 +185,6 @@ async function runTransaction<T extends ExpenseRow>(options?: {
               migratedFromLocal = true;
             }
           } else {
-            // ترحيل أي صور إيصالات متبقية داخل السجل الرئيسي إلى مخزن الصور المستقل
             const hasInlineReceipt = current.rows.some((r) =>
               isDataImage(r.receiptImage)
             );
@@ -209,7 +210,6 @@ async function runTransaction<T extends ExpenseRow>(options?: {
             throw new Error('إصدار سجل المصروفات غير صالح');
           }
 
-          // دمج صور الإيصالات عند القراءة أو قبل التعديل
           const hydratedCurrentRows: T[] = current.rows.map((r) => ({ ...r }));
           if (includeReceipts || options?.mode === 'mutate') {
             const allKeys = (await reqPromise(
@@ -341,9 +341,11 @@ export async function saveExpenseRecords<T extends ExpenseRow>(
     includeReceipts: true,
   });
 
-  window.dispatchEvent(
-    new Event('driver-equipment-expenses-updated')
-  );
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new Event('driver-equipment-expenses-updated')
+    );
+  }
 
   return result;
 }
@@ -359,9 +361,11 @@ export async function mutateExpenseRecords<T extends ExpenseRow>(
     includeReceipts: true,
   });
 
-  window.dispatchEvent(
-    new Event('driver-equipment-expenses-updated')
-  );
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new Event('driver-equipment-expenses-updated')
+    );
+  }
 
   return result;
 }
