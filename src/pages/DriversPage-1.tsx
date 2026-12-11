@@ -1,3 +1,4 @@
+import { loadExpenseRecords as readExpenseSnapshot, saveExpenseRecords } from '@/lib/driverExpenseStore';
 import { BakrBottomNav } from '@/components/layout/BakrBottomNav';
 import { useDriverRecords } from '@/lib/useDriverRecords';
 import React, {
@@ -283,38 +284,13 @@ export function DriversPage() {
      والمعدات
   ========================= */
 
-  function loadExpenseRecords() {
+  async function loadExpenseRecords() {
     try {
-      const raw =
-        localStorage.getItem(
-          EXPENSE_STORAGE_KEY
-        );
-
-      if (!raw) {
-        setExpenseRecords([]);
-
-        return;
-      }
-
-      const parsed =
-        JSON.parse(raw);
-
-      if (!Array.isArray(parsed)) {
-        setExpenseRecords([]);
-
-        return;
-      }
-
-      setExpenseRecords(
-        parsed as ExpenseRecord[]
-      );
+      const snapshot = await readExpenseSnapshot<ExpenseRecord>();
+      setExpenseRecords(snapshot.rows);
     } catch (error) {
-      console.error(
-        'تعذر تحميل حركات السائقين:',
-        error
-      );
-
-      setExpenseRecords([]);
+      console.error('تعذر تحميل حركات السائقين:', error);
+      alert('تعذر قراءة السلف والمصروفات. لا تعتمد على الأرصدة حتى تعيد فتح الصفحة.');
     }
   }
 
@@ -1542,7 +1518,6 @@ export function DriversPage() {
    Integrated into DriversPage-1.tsx as a single self-contained file.
    Original driver accounts, settlements and PDF code are preserved.
    =========================================================== */
-const KEY = EXPENSE_STORAGE_KEY;
 const AUDIT_KEY = 'bakr_pro_driver_expense_edit_audit_v1';
 const isDebit = (r: ExpenseRecord) => r.affectsDriverBalance === true || r.category === 'سلفة / سحب';
 const formatMoney = (n: number) => `${(Number(n) || 0).toLocaleString('en-US')} ر.س`;
@@ -1596,7 +1571,7 @@ function DriverMovementsPanel({ driver, records, onUpdated }: {
     setNotes(r.notes || ''); setError('');
   }
   function close() { if (!busy) { setEditing(null); setError(''); } }
-  function save() {
+  async function save() {
     if (!editing || busy) return;
     const amountNum = Number(amount);
     if (!amount.trim() || !Number.isFinite(amountNum) || amountNum < 0) {
@@ -1606,10 +1581,10 @@ function DriverMovementsPanel({ driver, records, onUpdated }: {
     const target = editing;
     // An unlinked or duplicate record is never edited on a best-effort basis.
     let latest: ExpenseRecord[];
+    let revision: number;
     try {
-      const value = JSON.parse(localStorage.getItem(KEY) || '[]');
-      if (!Array.isArray(value)) throw new Error('Invalid data');
-      latest = value;
+      const snapshot = await readExpenseSnapshot<ExpenseRecord>();
+      latest = snapshot.rows; revision = snapshot.revision;
     } catch { setError('تعذر قراءة السجل الأصلي. لم يتم تعديل أي بيانات.'); return; }
     const matches = latest.filter(r => String(r.id) === String(target.id));
     if (matches.length !== 1) { setError('لا يمكن تحديد الحركة بأمان؛ رقم الحركة غير فريد أو غير موجود.'); return; }
@@ -1638,9 +1613,8 @@ function DriverMovementsPanel({ driver, records, onUpdated }: {
         driverId: driver.id, driverName: driver.name, editedAt: updated.updatedAt,
         before: { amount: current.amount, date: current.date, notes: current.notes },
         after: { amount: amountNum, date, notes: notes.trim() } };
-      // This is the only required write. localStorage.setItem is atomic per key.
-      // If this throws, the original expense remains unchanged.
-      localStorage.setItem(KEY, JSON.stringify(next));
+      // Revision-checked IndexedDB transaction.
+      await saveExpenseRecords(next, revision);
       // The transaction is already saved. Do not report it as failed if the
       // separate optional audit-log write runs out of quota.
       let auditSaved = true;
