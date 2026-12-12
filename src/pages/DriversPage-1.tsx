@@ -561,37 +561,62 @@ export function DriversPage() {
   }
 
   function getDriverSummaryText(driver: Driver) {
-    const automatic = getAutomaticWithdrawals(driver);
-    const totalWithdrawals = getTotalWithdrawals(driver);
-    const remaining = getRemaining(driver);
+    const monthOnly = !statementAllMovements;
+    const monthMovements = getDriverExpenseRecords(driver).filter((m) =>
+      monthOnly ? String(m.date || '').slice(0, 7) === statementMonth : true
+    );
+    const movementsDebitSum = monthMovements
+      .filter(
+        (m) => m.affectsDriverBalance === true || m.category === 'سلفة / سحب'
+      )
+      .reduce((sum, m) => sum + safeMoney(m.amount), 0);
+
+    const relevantSettlements = settlements.filter(
+      (s) =>
+        String(s.driverId) === String(driver.id) &&
+        (monthOnly ? s.period === statementMonth : true)
+    );
+    const paid = relevantSettlements.reduce(
+      (n, s) => n + safeMoney(s.paidNow),
+      0
+    );
+    const deductions = relevantSettlements.reduce(
+      (n, s) => n + safeMoney(s.absenceDeduction),
+      0
+    );
+    const manualOld = monthOnly ? 0 : safeMoney(driver.withdrawals);
+    const totalWithdrawals = movementsDebitSum + manualOld;
+    const remaining =
+      safeMoney(driver.salary) +
+      safeMoney(driver.extraAmount) -
+      totalWithdrawals -
+      paid -
+      deductions;
 
     return [
-      'ملخص حساب السائق / المشغل',
+      `كشف حساب سائق المعدة (${
+        monthOnly ? periodText(statementMonth) : 'جميع الأشهر'
+      })`,
       '━━━━━━━━━━━━━━━━━━',
       `الاسم: ${driver.name}`,
       `رقم الجوال: ${driver.phone || '-'}`,
       `المعدة: ${driver.equipment || '-'}`,
       '',
-      `الراتب الشهري: ${englishNumber(driver.salary)} ر.س`,
-      `أيام العمل: ${englishNumber(driver.workDays)}`,
-      `أيام الغياب: ${englishNumber(driver.absentDays)}`,
+      `الراتب الأساسي: ${englishNumber(driver.salary)} ر.س`,
       `العمل الإضافي: ${englishNumber(driver.extraAmount)} ر.س`,
-      `السحوبات اليدوية: ${englishNumber(driver.withdrawals)} ر.س`,
-      `السلف / السحوبات التلقائية: ${englishNumber(automatic)} ر.س`,
-      `إجمالي السحوبات: ${englishNumber(totalWithdrawals)} ر.س`,
-      `دفعات تصفية الراتب: ${englishNumber(getSettledPayments(driver))} ر.س`,
-      `خصومات الغياب المعتمدة: ${englishNumber(getAbsenceDeductions(driver))} ر.س`,
+      `سلف وسحوبات الفترة: ${englishNumber(totalWithdrawals)} ر.س`,
+      `دفعات التصفية والخصومات: ${englishNumber(paid + deductions)} ر.س`,
       '━━━━━━━━━━━━━━━━━━',
-      `صافي المتبقي: ${englishNumber(remaining)} ر.س`,
+      `صافي المستحق: ${englishNumber(remaining)} ر.س`,
     ].join('\n');
   }
 
   function buildStatementMarkup(driver: Driver) {
+    const monthOnly = !statementAllMovements;
+
     const movements = getDriverExpenseRecords(driver)
-      .filter(
-        (m) =>
-          statementAllMovements ||
-          String(m.date || '').slice(0, 7) === statementMonth
+      .filter((m) =>
+        monthOnly ? String(m.date || '').slice(0, 7) === statementMonth : true
       )
       .slice()
       .sort((a, b) => {
@@ -607,297 +632,578 @@ export function DriversPage() {
       m.affectsDriverBalance === true || m.category === 'سلفة / سحب';
 
     const debitMovements = movements.filter(isDriverDebit);
-    const filteredDebitAmount = debitMovements.reduce(
+    const movementsDebitSum = debitMovements.reduce(
       (sum, m) => sum + safeMoney(m.amount),
       0
     );
 
+    const relevantSettlements = settlements.filter(
+      (s) =>
+        String(s.driverId) === String(driver.id) &&
+        (monthOnly ? s.period === statementMonth : true)
+    );
+
+    const periodPaid = relevantSettlements.reduce(
+      (n, s) => n + safeMoney(s.paidNow),
+      0
+    );
+    const periodDeductions = relevantSettlements.reduce(
+      (n, s) => n + safeMoney(s.absenceDeduction),
+      0
+    );
+
+    const manualOld = monthOnly ? 0 : safeMoney(driver.withdrawals);
+    const totalPeriodWithdrawals = movementsDebitSum + manualOld;
+
     const salary = safeMoney(driver.salary);
     const extra = safeMoney(driver.extraAmount);
     const totalEarnings = salary + extra;
-    const manual = safeMoney(driver.withdrawals);
-    const automatic = getAutomaticWithdrawals(driver);
-    const totalWithdrawals = getTotalWithdrawals(driver);
-    const previousPayments = getSettledPayments(driver);
-    const absenceDeductions = getAbsenceDeductions(driver);
-    const remaining = getRemaining(driver);
+    const totalPaidAndDeductions = periodPaid + periodDeductions;
+    const remaining = totalEarnings - totalPeriodWithdrawals - totalPaidAndDeductions;
 
+    const [yStr, mStr] = statementMonth.split('-');
+    const monthShortName = new Date(
+      Number(yStr) || 2026,
+      (Number(mStr) || 1) - 1,
+      1
+    ).toLocaleDateString('ar-SA-u-ca-gregory', { month: 'long' });
+
+    const fullMonthLabel = periodText(statementMonth);
     const issueDate = new Date().toLocaleDateString('en-GB');
-    const scopeLabel = statementAllMovements
-      ? 'سجل جميع الحركات والسلف المسجلة'
-      : `حركات شهر ${periodText(statementMonth)}`;
-    const statementNo = `DRV-${String(driver.id).slice(-6)}-${
-      statementAllMovements ? 'ALL' : statementMonth.replace('-', '')
-    }`;
+    const headerSub = monthOnly
+      ? `كشف شهر ${fullMonthLabel} م`
+      : 'كشف حساب شامل لجميع الأشهر';
+
     const amount = (n: number) => `${englishNumber(n)} ر.س`;
     const esc = (v: unknown) => safeText(v == null || v === '' ? '—' : v);
-
-    let orgName = 'مؤسسة صقر الجنوب';
-    let orgActivity = 'لتأجير المعدات والرافعات';
-    let orgCr = '702529684';
-    try {
-      const qSaved = JSON.parse(
-        localStorage.getItem('bakr_pro_professional_quotation_v4') || '{}'
-      );
-      if (qSaved.companyName) orgName = String(qSaved.companyName);
-      if (qSaved.companyActivity) orgActivity = String(qSaved.companyActivity);
-      if (qSaved.crNumber) orgCr = String(qSaved.crNumber);
-    } catch {
-      // default values
-    }
 
     const hasDriverImg = Boolean(
       driver.driverImage &&
         /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(driver.driverImage)
     );
-    const hasEquipImg = Boolean(
-      driver.equipmentImage &&
-        /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(driver.equipmentImage)
-    );
 
-    const driverAvatarHtml = hasDriverImg
+    const avatarHtml = hasDriverImg
       ? `<img src="${driver.driverImage}" alt="${esc(driver.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" />`
-      : `<div style="width:100%;height:100%;border-radius:50%;background:linear-gradient(135deg,#0c2c4d,#1a4b7c);color:#f3cf7a;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:900;">${esc(String(driver.name || 'س').trim().charAt(0))}</div>`;
+      : `<div style="width:100%;height:100%;border-radius:50%;background:#c99b38;color:#ffffff;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:900;">${esc(
+          String(driver.name || 'س').trim().charAt(0)
+        )}</div>`;
 
-    const equipmentBoxHtml = hasEquipImg
-      ? `<div style="height:64px;width:140px;margin:0 auto 6px;border-radius:10px;overflow:hidden;border:1.5px solid #cbd5e1;"><img src="${driver.equipmentImage}" alt="المعدة" style="width:100%;height:100%;object-fit:cover;" /></div>`
-      : `<div style="display:inline-block;background:#0c2c4d;color:#f3cf7a;font-size:11px;font-weight:900;padding:4px 12px;border-radius:20px;margin-bottom:6px;">المعدة المخصصة</div>`;
+    const allRowsHtml: string[] = [];
 
-    const card = (label: string, value: string, bg: string, border: string, color: string) => `
-      <div class="drv-metric" style="background:${bg};border-color:${border}">
-        <div class="drv-metric-label">${label}</div>
-        <div class="drv-metric-amount" style="color:${color}">${value}</div>
-      </div>`;
-
-    const detail = (label: string, val: string, strongColor = '#0b1e36', bg = '#ffffff') => `
-      <div class="drv-detail-row" style="background:${bg}">
-        <span>${label}</span>
-        <strong style="color:${strongColor}">${val}</strong>
-      </div>`;
-
-    const combinedRowsHtml: string[] = [];
-    if (manual > 0) {
-      combinedRowsHtml.push(`
-        <div class="drv-tx-row" style="background:#fffbeb">
-          <div style="direction:ltr;text-align:center;font-weight:800;color:#1e293b">رصيد سابق</div>
-          <div style="font-weight:900;color:#92400e">سحوبات يدوية</div>
-          <div class="drv-tx-note" style="color:#1e293b">سلف وسحوبات يدوية مسجلة في ملف السائق</div>
-          <div style="font-weight:900;color:#b45309;text-align:center">${amount(manual)}</div>
-          <div style="font-size:12px;font-weight:900;color:#b45309;text-align:center">محتسبة</div>
-        </div>
+    if (manualOld > 0) {
+      allRowsHtml.push(`
+        <tr style="background:#ffffff;">
+          <td style="direction:ltr;">رصيد سابق</td>
+          <td>سحوبات يدوية</td>
+          <td>سلف وسحوبات يدوية مسجلة</td>
+          <td style="font-weight:900;">${amount(manualOld)}</td>
+        </tr>
       `);
     }
 
-    movements.forEach((m, i) => {
-      const deductible = isDriverDebit(m);
-      const rowBg = (combinedRowsHtml.length + i) % 2 === 0 ? '#ffffff' : '#f8fafc';
-      combinedRowsHtml.push(`
-        <div class="drv-tx-row" style="background:${rowBg}">
-          <div style="direction:ltr;text-align:center;font-weight:800;color:#0f172a">${esc(m.date || '-')}</div>
-          <div style="font-weight:900;color:#0c2c4d">${esc(m.category || 'حركة')}</div>
-          <div class="drv-tx-note" style="color:#1e293b">${esc(m.notes || m.location || '—')}</div>
-          <div style="font-weight:900;color:${deductible ? '#b45309' : '#1e293b'};text-align:center">${amount(safeMoney(m.amount))}</div>
-          <div style="font-size:12px;font-weight:900;color:${deductible ? '#b45309' : '#475569'};text-align:center">${deductible ? 'على السائق' : 'للعرض فقط'}</div>
-        </div>
+    movements.forEach((m, idx) => {
+      const bg = (allRowsHtml.length + idx) % 2 === 0 ? '#ffffff' : '#f8fafc';
+      allRowsHtml.push(`
+        <tr style="background:${bg};">
+          <td style="direction:ltr;">${esc(m.date || '-')}</td>
+          <td>${esc(m.category || 'سلفة / سحب')}</td>
+          <td>${esc(m.notes || m.location || '—')}</td>
+          <td style="font-weight:900;">${amount(safeMoney(m.amount))}</td>
+        </tr>
       `);
     });
 
-    const tableHeader = `<div class="drv-tx-head"><div>التاريخ</div><div>النوع</div><div>البيان والتفاصيل</div><div>المبلغ</div><div>الحالة</div></div>`;
-
-    const maxOnFirstPage = 6;
-    const continuationSize = 12;
-    const firstRows = combinedRowsHtml.slice(0, maxOnFirstPage);
-    const restRows = combinedRowsHtml.slice(maxOnFirstPage);
+    const maxFirstPage = 6;
+    const perNextPage = 13;
+    const firstRows = allRowsHtml.slice(0, maxFirstPage);
+    const restRows = allRowsHtml.slice(maxFirstPage);
     const chunks: string[][] = [];
-    for (let i = 0; i < restRows.length; i += continuationSize) {
-      chunks.push(restRows.slice(i, i + continuationSize));
+    for (let i = 0; i < restRows.length; i += perNextPage) {
+      chunks.push(restRows.slice(i, i + perNextPage));
     }
     const pageCount = 1 + chunks.length;
 
-    const stampAndSignBlock = `
-      <div class="drv-signatures">
-        <div class="drv-sign-box">
-          <div class="drv-sign-title">توقيع السائق / المشغل بالاستلام والمصادقة</div>
-          <div class="drv-sign-line"></div>
+    const renderHeader = (pageNo: number, subText: string) => `
+      <header class="st-header">
+        <div class="st-brand">
+          <div class="st-brand-title" dir="ltr">BAKR <span>PRO</span></div>
+          <div class="st-brand-sub" dir="ltr">FLEET &amp; PAYROLL</div>
         </div>
-        <div class="drv-sign-box" style="position:relative;">
-          <div class="drv-sign-title">اعتماد وختم الإدارة</div>
-          <svg width="175" height="92" viewBox="0 0 220 120" style="margin:2px auto -18px;display:block;transform:rotate(-4deg);">
-            <defs><path id="drvStampArc" d="M 24,66 A 86,44 0 0,1 196,66" fill="none" /></defs>
-            <ellipse cx="110" cy="60" rx="103" ry="53" fill="rgba(255,255,255,0.8)" stroke="#163c8c" stroke-width="3.2" />
-            <ellipse cx="110" cy="60" rx="96" ry="46" fill="none" stroke="#163c8c" stroke-width="1.4" />
-            <text fill="#163c8c" font-size="15.5" font-weight="900" font-family="Tahoma, Arial, sans-serif">
-              <textPath href="#drvStampArc" startOffset="50%" text-anchor="middle">${esc(orgName)}</textPath>
-            </text>
-            <text x="26" y="67" fill="#163c8c" font-size="14" text-anchor="middle">★</text>
-            <text x="194" y="67" fill="#163c8c" font-size="14" text-anchor="middle">★</text>
-            <text x="110" y="65" fill="#163c8c" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Tahoma, Arial, sans-serif">${esc(orgActivity)}</text>
-            <text x="110" y="89" fill="#163c8c" font-size="13.5" font-weight="800" text-anchor="middle" font-family="Tahoma, Arial, sans-serif">س.ت : ${esc(orgCr)}</text>
-          </svg>
-          <div class="drv-sign-line"></div>
+        <div class="st-center-title">
+          <div class="st-en-label" dir="ltr">DRIVER FINANCIAL STATEMENT</div>
+          <h1>كشف حساب سائق المعدة</h1>
+          <p>${esc(subText)}</p>
+        </div>
+        <div class="st-meta">
+          <div class="st-issue">تاريخ الإصدار: <span dir="ltr">${issueDate}</span></div>
+          <div class="st-page-pill">صفحة ${pageNo} من ${pageCount}</div>
+        </div>
+      </header>
+    `;
+
+    const renderFooter = () => `
+      <footer class="st-footer">
+        BAKR PRO &nbsp;•&nbsp; كشف حساب سائق المعدة الشهري
+      </footer>
+    `;
+
+    const renderSignatures = () => `
+      <div class="st-sign-grid">
+        <div class="st-sign-box">
+          <div class="st-sign-label">توقيع السائق / المشغل</div>
+          <div class="st-sign-line"></div>
+        </div>
+        <div class="st-sign-box">
+          <div class="st-sign-label">توقيع المسؤول</div>
+          <div class="st-sign-line"></div>
         </div>
       </div>
     `;
 
-    const header = (page: number, sub: string) => `<div class="drv-header">
-      <div class="drv-brand-col">
-        <div style="font-size:18px;font-weight:900;color:#ffffff;line-height:1.25">${esc(orgName)}</div>
-        <div style="font-size:11px;font-weight:800;color:#f1c978;margin-top:2px">${esc(orgActivity)}</div>
-        <div class="drv-tag" dir="ltr">BAKR PRO • FLEET & PAYROLL</div>
-      </div>
-      <div class="drv-heading">
-        <div class="drv-super">DRIVER FINANCIAL STATEMENT</div>
-        <h1>كشف حساب السائق / المشغل</h1>
-        <p>${sub}</p>
-      </div>
-      <div class="drv-head-date">
-        <div class="drv-date-caption">تاريخ الإصدار</div>
-        <strong dir="ltr">${issueDate}</strong>
-        <div class="drv-page-chip">صفحة ${page} من ${pageCount}</div>
-      </div>
-    </div>`;
-
-    const footer = (page: number) =>
-      `<div class="drv-footer"><span>${esc(orgName)} &nbsp; | &nbsp; كشف حساب مالي معتمد</span><span dir="ltr">${statementNo}</span><span dir="ltr">${page} / ${pageCount}</span></div>`;
-
-    const page = (content: string, pageNo: number, title: string) => `
-      <section data-bakr-driver-pdf-page="${pageNo}" class="drv-page" dir="rtl">
-        ${header(pageNo, title)}
-        <div class="drv-page-body">${content}</div>
-        ${footer(pageNo)}
-      </section>`;
-
-    const first = `
-      <div class="drv-doc-line"><span class="drv-doc-symbol">■</span> بيانات السائق والمعدة <span class="drv-code" dir="ltr">${statementNo}</span></div>
-      <div class="drv-profile">
-        <div class="drv-avatar">${driverAvatarHtml}</div>
-        <div class="drv-profile-text">
-          <span class="drv-small-label">اسم السائق / المشغل</span>
-          <div class="drv-driver-name">${esc(driver.name)}</div>
-          <div class="drv-driver-phone">☎ ${esc(driver.phone || 'رقم الجوال غير مسجل')}</div>
-          <div class="drv-note">أيام العمل: <b>${englishNumber(driver.workDays)} يوم</b> &nbsp; | &nbsp; أيام الغياب: <b>${englishNumber(driver.absentDays)} يوم</b></div>
+    const pageOneBody = `
+      <section class="st-profile-card">
+        <div class="st-profile-right">
+          <div class="st-avatar">${avatarHtml}</div>
+          <div>
+            <div class="st-driver-name">${esc(driver.name)}</div>
+            <div class="st-driver-meta">
+              <span>📞 <b dir="ltr">${esc(driver.phone || 'غير مسجل')}</b></span>
+              <span>📅 <b>${englishNumber(driver.workDays)} يوم</b></span>
+            </div>
+          </div>
         </div>
-        <div class="drv-equipment">
-          ${equipmentBoxHtml}
-          <strong style="font-size:16px;color:#0c2c4d">${esc(driver.equipment || 'غير محددة')}</strong>
+        <div class="st-profile-left">
+          <div class="st-equip-pill">المعدة المخصصة</div>
+          <div class="st-equip-name">${esc(driver.equipment || 'غير محددة')}</div>
         </div>
-      </div>
+      </section>
 
-      <div class="drv-metrics">
-        ${card('إجمالي المستحقات', amount(totalEarnings), '#eef5fc', '#1d4ed8', '#0c2c4d')}
-        ${card('إجمالي السحوبات', amount(totalWithdrawals), '#fffbeb', '#d97706', '#b45309')}
-        ${card('دفعات وخصومات', amount(previousPayments + absenceDeductions), '#f8fafc', '#64748b', '#1e293b')}
-        ${card('صافي المتبقي', amount(remaining), remaining > 0 ? '#ecfdf5' : '#f1f5f9', remaining > 0 ? '#059669' : '#475569', remaining > 0 ? '#065f46' : '#0f172a')}
-      </div>
-
-      <div class="drv-section-heading"><span class="drv-title-mark">▮</span> تفاصيل الحساب المالي التراكمي</div>
-      <div class="drv-details">
-        ${detail('الراتب الأساسي', amount(salary), '#0c2c4d')}
-        ${detail('العمل الإضافي', amount(extra), '#047857')}
-        ${detail('السلف اليدوية السابقة', amount(manual), '#b45309')}
-        ${detail('السلف من سجل الحركات', amount(automatic), '#b45309')}
-        ${detail('دفعات تصفية سابقة', amount(previousPayments), '#334155')}
-        ${detail('خصومات الغياب المعتمدة', amount(absenceDeductions), '#be123c')}
-      </div>
-
-      <div class="drv-balance">
-        <div>
-          <div class="drv-balance-en" dir="ltr">NET PAYABLE BALANCE</div>
-          <span>صافي المستحق المتبقي للسائق</span>
+      <section class="st-metrics-grid">
+        <div class="st-metric-card">
+          <div class="st-metric-title">إجمالي المستحقات</div>
+          <div class="st-metric-val">${amount(totalEarnings)}</div>
         </div>
-        <strong>${amount(remaining)}</strong>
-      </div>
+        <div class="st-metric-card">
+          <div class="st-metric-title">${
+            monthOnly ? `سحوبات ${esc(monthShortName)}` : 'إجمالي السحوبات'
+          }</div>
+          <div class="st-metric-val">${amount(totalPeriodWithdrawals)}</div>
+        </div>
+        <div class="st-metric-card">
+          <div class="st-metric-title">دفعات وخصومات</div>
+          <div class="st-metric-val">${amount(totalPaidAndDeductions)}</div>
+        </div>
+        <div class="st-metric-card">
+          <div class="st-metric-title">صافي المتبقي</div>
+          <div class="st-metric-val">${amount(remaining)}</div>
+        </div>
+      </section>
 
-      <div class="drv-section-heading drv-movement-label">
-        <span>${scopeLabel}</span>
-        <span>إجمالي السلف بالفترة: ${amount(filteredDebitAmount + manual)}</span>
-      </div>
-      <div class="drv-table">
-        ${tableHeader}
-        ${firstRows.length ? firstRows.join('') : '<div class="drv-empty">لا توجد حركات مسجلة في هذه الفترة</div>'}
-      </div>
+      <section class="st-section">
+        <div class="st-section-bar">
+          ${
+            monthOnly
+              ? `تفاصيل حساب شهر ${esc(fullMonthLabel)}`
+              : 'تفاصيل الحساب الإجمالي'
+          }
+        </div>
+        <table class="st-details-table">
+          <tbody>
+            <tr>
+              <td>الراتب الأساسي: <strong>${amount(salary)}</strong></td>
+              <td>العمل الإضافي: <strong>${amount(extra)}</strong></td>
+            </tr>
+            <tr>
+              <td>${
+                monthOnly
+                  ? `سلف وسحوبات ${esc(monthShortName)}`
+                  : 'إجمالي السلف والسحوبات'
+              }: <strong>${amount(totalPeriodWithdrawals)}</strong></td>
+              <td>${
+                monthOnly ? 'دفعات تصفية الشهر' : 'دفعات التصفية والخصومات'
+              }: <strong>${amount(totalPaidAndDeductions)}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
 
-      ${chunks.length
-        ? `<div class="drv-more">تستكمل بقية الحركات في الصفحة التالية (${englishNumber(restRows.length)} حركة)</div>`
-        : stampAndSignBlock}
+      <section class="st-net-banner">
+        <div class="st-net-label">
+          ${
+            monthOnly
+              ? `صافي المستحق لشهر ${esc(monthShortName)}`
+              : 'صافي المستحق الإجمالي'
+          }
+        </div>
+        <div class="st-net-amount">${amount(remaining)}</div>
+      </section>
+
+      <section class="st-section">
+        <div class="st-section-bar">
+          ${
+            monthOnly
+              ? `سجل حركات شهر ${esc(fullMonthLabel)}`
+              : 'سجل جميع الحركات المسجلة'
+          }
+        </div>
+        <table class="st-tx-table">
+          <thead>
+            <tr>
+              <th style="width:130px;">التاريخ</th>
+              <th style="width:155px;">النوع</th>
+              <th>البيان والتفاصيل</th>
+              <th style="width:140px;">المبلغ</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              firstRows.length
+                ? firstRows.join('')
+                : `<tr><td colspan="4" style="padding:18px;color:#475569;font-weight:800;">لا توجد حركات مسجلة في هذه الفترة</td></tr>`
+            }
+          </tbody>
+        </table>
+      </section>
+
+      ${
+        chunks.length
+          ? `<div style="margin-top:8px;text-align:left;font-size:12px;font-weight:800;color:#0c2c4d;">تستكمل بقية الحركات في الصفحة التالية (${englishNumber(
+              restRows.length
+            )} حركة)</div>`
+          : renderSignatures()
+      }
     `;
 
-    const extraPages = chunks.map((chunk, index) => {
-      const isLast = index === chunks.length - 1;
-      const body = `
-        <div class="drv-followup">
-          <strong>السائق: ${esc(driver.name)}</strong>
-          <span>المعدة: ${esc(driver.equipment || 'غير محددة')}</span>
-        </div>
-        <div class="drv-section-heading">تكملة سجل الحركات والسلف</div>
-        <div class="drv-table">${tableHeader}${chunk.join('')}</div>
-        ${isLast
-          ? `<div class="drv-followup-total"><span>صافي المستحق المتبقي</span><strong>${amount(remaining)}</strong></div>${stampAndSignBlock}`
-          : `<div class="drv-more">توجد حركات أخرى في الصفحة التالية</div>`}
-      `;
-      return page(body, index + 2, 'تكملة سجل الحركات والسلف');
-    }).join('');
+    const extraPagesHtml = chunks
+      .map((chunk, idx) => {
+        const isLast = idx === chunks.length - 1;
+        const body = `
+          <section class="st-section" style="margin-top:0;">
+            <div class="st-section-bar">تكملة سجل حركات ${esc(driver.name)}</div>
+            <table class="st-tx-table">
+              <thead>
+                <tr>
+                  <th style="width:130px;">التاريخ</th>
+                  <th style="width:155px;">النوع</th>
+                  <th>البيان والتفاصيل</th>
+                  <th style="width:140px;">المبلغ</th>
+                </tr>
+              </thead>
+              <tbody>${chunk.join('')}</tbody>
+            </table>
+          </section>
+          ${isLast ? renderSignatures() : ''}
+        `;
+        return `
+          <section data-bakr-driver-pdf-page="${idx + 2}" class="st-page" dir="rtl">
+            ${renderHeader(idx + 2, headerSub)}
+            <div class="st-body">${body}</div>
+            ${renderFooter()}
+          </section>
+        `;
+      })
+      .join('');
 
-    return `<div id="bakr-driver-pdf-root" style="font-family:Tahoma,Arial,sans-serif;color:#0b1e36;background:#fff">
-      <style>
-        .drv-page{box-sizing:border-box;width:794px;height:1123px;background:#ffffff;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;position:relative;}
-        .drv-page *{box-sizing:border-box}
-        .drv-header{height:126px;flex-shrink:0;display:grid;grid-template-columns:210px 1fr 145px;align-items:center;gap:10px;padding:0 26px;background:linear-gradient(135deg,#071728 0%,#0c2c4d 60%,#144270 100%);color:#fff;border-bottom:5px solid #d5a54a;}
-        .drv-tag{font-family:Arial,sans-serif;color:#cbd5e1;font-size:9px;letter-spacing:1px;margin-top:6px;font-weight:700}
-        .drv-heading{text-align:center}
-        .drv-heading .drv-super{font-size:9.5px;color:#f1c978;letter-spacing:1px;font-weight:800;margin-bottom:5px}
-        .drv-heading h1{margin:0;font-size:23px;color:#fff;font-weight:900;line-height:1.3}
-        .drv-heading p{margin:5px 0 0;color:#e2e8f0;font-size:12.5px;font-weight:700}
-        .drv-head-date{text-align:left;color:#f1f5f9;font-size:12px;line-height:1.4}
-        .drv-head-date strong{display:block;font-size:15px;color:#fff;text-align:left;direction:ltr;margin-top:2px}
-        .drv-date-caption{color:#f1c978;font-weight:800}
-        .drv-page-chip{margin-top:6px;display:inline-block;background:rgba(255,255,255,.12);border:1px solid rgba(241,201,120,.4);padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:800}
-        .drv-page-body{padding:16px 28px 10px;flex:1;min-height:0;display:flex;flex-direction:column}
-        .drv-doc-line{display:flex;align-items:center;gap:8px;color:#0c2c4d;font-size:14.5px;font-weight:900;margin-bottom:9px}
-        .drv-doc-symbol{color:#c99b38;font-size:13px}
-        .drv-code{margin-right:auto;font-family:Arial,sans-serif;font-size:12px;font-weight:900;color:#785a22;background:#fef9ec;border:1px solid #e6cfa0;padding:3px 9px;border-radius:6px}
-        .drv-profile{display:grid;grid-template-columns:84px 1fr 185px;gap:14px;border:1.5px solid #cbd5e1;border-right:5px solid #c99b38;border-radius:14px;padding:12px 14px;background:#f8fafc;align-items:center;}
-        .drv-avatar{width:80px;height:80px;border:3px solid #c99b38;border-radius:50%;overflow:hidden;}
-        .drv-small-label{font-size:12px;color:#475569;font-weight:800}
-        .drv-driver-name{font-size:25px;font-weight:900;color:#071728;margin:2px 0 4px;line-height:1.2}
-        .drv-driver-phone{font-size:14.5px;font-weight:900;color:#1e3a5f;direction:ltr;text-align:right}
-        .drv-note{margin-top:6px;font-size:12.5px;color:#334155;font-weight:700}
-        .drv-equipment{text-align:center;border-right:1.5px solid #cbd5e1;padding-right:12px}
-        .drv-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
-        .drv-metric{border:1.5px solid;border-radius:12px;padding:9px 8px;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
-        .drv-metric-label{font-size:12.5px;color:#1e293b;font-weight:900;white-space:nowrap}
-        .drv-metric-amount{font-size:19.5px;font-weight:900;white-space:nowrap}
-        .drv-section-heading{font-size:15px;font-weight:900;background:#0c2c4d;color:#fff;padding:8px 14px;border-radius:9px 9px 0 0;margin-top:12px;border-bottom:3px solid #c99b38;}
-        .drv-title-mark{color:#f1c978;margin-left:6px}
-        .drv-details{border:1.5px solid #cbd5e1;border-top:0;border-radius:0 0 10px 10px;overflow:hidden;display:grid;grid-template-columns:1fr 1fr}
-        .drv-detail-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 13px;font-size:13.5px;border-bottom:1px solid #e2e8f0;border-left:1px solid #e2e8f0}
-        .drv-detail-row span{color:#1e293b;font-weight:800}
-        .drv-detail-row strong{font-size:14.5px;font-weight:900;white-space:nowrap}
-        .drv-balance{background:linear-gradient(100deg,#071728,#0f355c);color:#fff;border:2px solid #c99b38;border-radius:12px;margin-top:12px;padding:12px 18px;display:flex;justify-content:space-between;align-items:center;}
-        .drv-balance span{font-weight:900;font-size:18px}
-        .drv-balance strong{font-size:27px;color:#f5d076;font-weight:900}
-        .drv-balance-en{font-family:Arial,sans-serif;font-size:9.5px;color:#f1c978;letter-spacing:1.2px;font-weight:800;margin-bottom:2px}
-        .drv-movement-label{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
-        .drv-movement-label span:last-child{font-size:13px;color:#f5d076;font-weight:900}
-        .drv-table{border:1.5px solid #cbd5e1;border-top:0;border-radius:0 0 10px 10px;overflow:hidden}
-        .drv-tx-head,.drv-tx-row{display:grid;grid-template-columns:104px 128px 1fr 116px 86px;align-items:center}
-        .drv-tx-head{font-size:13px;font-weight:900;background:#e2e8f0;text-align:center;color:#0c2c4d;min-height:36px;border-bottom:1.5px solid #cbd5e1}
-        .drv-tx-row{font-size:12.8px;min-height:38px;border-top:1px solid #e2e8f0;text-align:center;padding:4px}
-        .drv-tx-note{text-align:right;padding:2px 6px;font-weight:700;line-height:1.35}
-        .drv-empty{padding:16px;text-align:center;font-size:14px;font-weight:800;color:#475569}
-        .drv-more{font-weight:800;color:#92400e;text-align:left;font-size:12px;margin-top:8px}
-        .drv-signatures{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:22px;padding-top:12px;}
-        .drv-sign-box{border:1.5px solid #cbd5e1;border-radius:11px;padding:10px 14px 12px;background:#f8fafc;text-align:center;display:flex;flex-direction:column;justify-content:space-between;min-height:96px;}
-        .drv-sign-title{font-size:13px;font-weight:900;color:#0c2c4d}
-        .drv-sign-line{border-bottom:2px solid #0f172a;width:82%;margin:24px auto 2px}
-        .drv-followup{display:flex;justify-content:space-between;gap:16px;border:1.5px solid #cbd5e1;border-right:5px solid #c99b38;border-radius:11px;padding:14px 18px;background:#f8fafc;font-size:16px;font-weight:900}
-        .drv-followup-total{display:flex;justify-content:space-between;margin-top:18px;border:2px solid #c99b38;border-radius:12px;padding:16px 22px;background:#0c2c4d;color:#fff;font-size:19px;font-weight:900}
-        .drv-followup-total strong{color:#f5d076;font-size:25px}
-        .drv-footer{flex-shrink:0;height:34px;display:flex;justify-content:space-between;align-items:center;padding:0 26px;background:#071728;color:#f1f5f9;font-size:11.5px;font-weight:800;border-top:4px solid #c99b38}
-      </style>
-      ${page(first, 1, 'كشف الرواتب والسلف والمستحقات')}
-      ${extraPages}
-    </div>`;
+    return `
+      <div id="bakr-driver-pdf-root" style="font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif;color:#0b1e36;background:#ffffff;">
+        <style>
+          .st-page {
+            box-sizing: border-box;
+            width: 794px;
+            height: 1123px;
+            background: #ffffff;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            page-break-after: always;
+          }
+          .st-page * { box-sizing: border-box; }
+
+          .st-header {
+            height: 132px;
+            flex-shrink: 0;
+            background: #0d2b49;
+            border-bottom: 5px solid #c99b38;
+            padding: 0 32px;
+            display: grid;
+            grid-template-columns: 175px 1fr 175px;
+            align-items: center;
+            color: #ffffff;
+          }
+          .st-brand { text-align: right; }
+          .st-brand-title {
+            font-size: 27px;
+            font-weight: 900;
+            color: #ffffff;
+            letter-spacing: 0.5px;
+            line-height: 1.1;
+          }
+          .st-brand-title span { color: #e2b857; }
+          .st-brand-sub {
+            font-size: 11px;
+            font-weight: 700;
+            color: #cbd5e1;
+            letter-spacing: 1.4px;
+            margin-top: 4px;
+          }
+          .st-center-title { text-align: center; }
+          .st-en-label {
+            font-size: 11px;
+            font-weight: 800;
+            color: #e2b857;
+            letter-spacing: 1.1px;
+            margin-bottom: 4px;
+          }
+          .st-center-title h1 {
+            margin: 0;
+            font-size: 26px;
+            font-weight: 900;
+            color: #ffffff;
+            line-height: 1.25;
+          }
+          .st-center-title p {
+            margin: 5px 0 0;
+            font-size: 14.5px;
+            font-weight: 700;
+            color: #e2e8f0;
+          }
+          .st-meta {
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 8px;
+          }
+          .st-issue {
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #e2e8f0;
+          }
+          .st-page-pill {
+            background: rgba(255,255,255,0.12);
+            border: 1px solid rgba(255,255,255,0.22);
+            border-radius: 999px;
+            padding: 4px 14px;
+            font-size: 12px;
+            font-weight: 800;
+            color: #ffffff;
+          }
+
+          .st-body {
+            flex: 1;
+            padding: 20px 32px 14px;
+            display: flex;
+            flex-direction: column;
+          }
+
+          .st-profile-card {
+            border: 1.5px solid #e2e8f0;
+            border-top: 4px solid #c99b38;
+            border-radius: 14px;
+            padding: 16px 22px;
+            background: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 2px 8px rgba(13,43,73,0.04);
+          }
+          .st-profile-right {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+          }
+          .st-avatar {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            overflow: hidden;
+            flex-shrink: 0;
+          }
+          .st-driver-name {
+            font-size: 25px;
+            font-weight: 900;
+            color: #0b1e36;
+            line-height: 1.2;
+          }
+          .st-driver-meta {
+            margin-top: 6px;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            font-size: 14px;
+            color: #334155;
+          }
+          .st-profile-left { text-align: center; }
+          .st-equip-pill {
+            background: #0d2b49;
+            color: #ffffff;
+            font-size: 12.5px;
+            font-weight: 800;
+            padding: 5px 18px;
+            border-radius: 999px;
+          }
+          .st-equip-name {
+            margin-top: 8px;
+            font-size: 16px;
+            font-weight: 800;
+            color: #1e293b;
+          }
+
+          .st-metrics-grid {
+            margin-top: 16px;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+          }
+          .st-metric-card {
+            border: 1.5px solid #cbd5e1;
+            border-radius: 12px;
+            padding: 13px 10px;
+            text-align: center;
+            background: #f8fafc;
+          }
+          .st-metric-title {
+            font-size: 13.5px;
+            font-weight: 800;
+            color: #1e293b;
+          }
+          .st-metric-val {
+            margin-top: 6px;
+            font-size: 21px;
+            font-weight: 900;
+            color: #0b1e36;
+          }
+
+          .st-section { margin-top: 18px; }
+          .st-section-bar {
+            background: #0d2b49;
+            color: #ffffff;
+            font-size: 16px;
+            font-weight: 900;
+            padding: 10px 18px;
+            border-radius: 10px 10px 0 0;
+            border-left: 6px solid #c99b38;
+          }
+
+          .st-details-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            border: 1.5px solid #cbd5e1;
+            border-top: 0;
+          }
+          .st-details-table td {
+            border: 1px solid #cbd5e1;
+            padding: 12px 16px;
+            text-align: center;
+            font-size: 15px;
+            font-weight: 700;
+            color: #1e293b;
+            background: #ffffff;
+          }
+          .st-details-table td strong {
+            font-weight: 900;
+            color: #0b1e36;
+          }
+
+          .st-net-banner {
+            margin-top: 18px;
+            background: #0d2b49;
+            border-top: 4px solid #c99b38;
+            border-bottom: 4px solid #c99b38;
+            border-radius: 12px;
+            padding: 15px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+          }
+          .st-net-label {
+            font-size: 20px;
+            font-weight: 900;
+            color: #ffffff;
+          }
+          .st-net-amount {
+            font-size: 27px;
+            font-weight: 900;
+            color: #e2b857;
+          }
+
+          .st-tx-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            border: 1.5px solid #cbd5e1;
+            border-top: 0;
+          }
+          .st-tx-table th {
+            background: #f1f5f9;
+            color: #0b1e36;
+            font-size: 14.5px;
+            font-weight: 900;
+            padding: 11px 8px;
+            border: 1px solid #cbd5e1;
+            text-align: center;
+          }
+          .st-tx-table td {
+            padding: 11px 8px;
+            border: 1px solid #cbd5e1;
+            text-align: center;
+            font-size: 14.5px;
+            font-weight: 700;
+            color: #0f172a;
+          }
+
+          .st-sign-grid {
+            margin-top: auto;
+            padding-top: 14px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 22px;
+          }
+          .st-sign-box {
+            border: 1.5px solid #cbd5e1;
+            border-radius: 12px;
+            background: #f8fafc;
+            padding: 14px 20px 18px;
+            text-align: center;
+            min-height: 98px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+          }
+          .st-sign-label {
+            font-size: 16px;
+            font-weight: 900;
+            color: #0b1e36;
+          }
+          .st-sign-line {
+            width: 68%;
+            margin: 32px auto 0;
+            border-bottom: 1.5px solid #94a3b8;
+          }
+
+          .st-footer {
+            height: 36px;
+            flex-shrink: 0;
+            background: #0d2b49;
+            border-top: 4px solid #c99b38;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #e2e8f0;
+            font-size: 12.5px;
+            font-weight: 700;
+          }
+        </style>
+
+        <section data-bakr-driver-pdf-page="1" class="st-page" dir="rtl">
+          ${renderHeader(1, headerSub)}
+          <div class="st-body">${pageOneBody}</div>
+          ${renderFooter()}
+        </section>
+        ${extraPagesHtml}
+      </div>
+    `;
   }
   async function createDriverPdf(driver: Driver) {
     const host = document.createElement('div');
@@ -1950,11 +2256,10 @@ export function DriversPage() {
                         lineHeight: 1.8,
                       }}
                     >
-                      فترة الحركات المعروضة:{' '}
+                      الحساب المعروض:{' '}
                       {statementAllMovements
-                        ? 'جميع التواريخ'
-                        : periodText(statementMonth)}
-                      . الرصيد الحالي تراكمي.
+                        ? 'جميع الأشهر والحركات التراكمية'
+                        : `شهر ${periodText(statementMonth)} فقط (راتب + إضافي − سلف الشهر)`}
                     </p>
                     <div
                       style={{
