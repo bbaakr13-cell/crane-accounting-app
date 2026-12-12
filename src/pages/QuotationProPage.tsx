@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
 } from 'react';
 
 import html2canvas from 'html2canvas';
@@ -16,6 +17,7 @@ import {
 import { Share } from '@capacitor/share';
 
 import {
+  BookmarkCheck,
   Building2,
   Eye,
   FileDown,
@@ -24,38 +26,34 @@ import {
   Plus,
   RotateCcw,
   Share2,
+  Stamp,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 
 import { AppLayout } from '@/components/layout/AppLayout';
-import { QuotationDocumentModern } from './QuotationDocumentModern';
+import {
+  QuotationDocumentModern,
+  type QuotationForm,
+  type QuotationItem,
+} from './QuotationDocumentModern';
 
-export type QuotationItem = {
+export type { QuotationForm, QuotationItem };
+
+type CompanyPreset = {
   id: string;
-  equipment: string;
-  description: string;
-  quantity: string;
-  monthly: string;
-  daily: string;
-};
-
-export type QuotationForm = {
-  quoteNo: string;
-  date: string;
   companyName: string;
-  customer: string;
-  region: string;
-  workDays: string;
-  workHours: string;
-  housingDiesel: string;
-  vatNote: string;
-  extraNote: string;
-  items: QuotationItem[];
+  companyActivity: string;
+  crNumber: string;
+  stampMode: 'auto' | 'image' | 'none';
+  stampImage?: string;
 };
 
 type AiQuotationPayload = {
   companyName?: unknown;
+  companyActivity?: unknown;
+  crNumber?: unknown;
   customer?: unknown;
   region?: unknown;
   workDays?: unknown;
@@ -63,13 +61,25 @@ type AiQuotationPayload = {
   housingDiesel?: unknown;
   vatNote?: unknown;
   extraNote?: unknown;
+  customTerms?: unknown;
   items?: unknown;
 };
 
-const STORAGE_KEY = 'bakr_pro_professional_quotation_v2';
-const OLD_STORAGE_KEY = 'bakr_pro_professional_quotation_v1';
+const STORAGE_KEY = 'bakr_pro_professional_quotation_v3';
+const OLD_STORAGE_KEY = 'bakr_pro_professional_quotation_v2';
+const PRESETS_STORAGE_KEY = 'bakr_pro_company_presets_v1';
 const PAPER_WIDTH = 794;
 const PAPER_HEIGHT = 1123;
+
+const DEFAULT_TERMS = [
+  'مدة العمل: عشرة أيام (10) أيام.',
+  'موقع العمل: سراة عبيدة.',
+  'طبيعة العمل : تحميل أعمدة الكهرباء الخشبية.',
+  'يتم سداد قيمة الإيجار في نهاية كل يوم عمل.',
+  'تُحتسب الأيام الإضافية بالسعر اليومي المتفق عليه.',
+  'أي أعمال أو تكاليف إضافية يتم الاتفاق عليها مسبقاً بين الطرفين.',
+  'شامل توفير سائق مؤهل وتشغيل آمن للمعدة.',
+];
 
 function uid() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -84,8 +94,8 @@ function todayIso() {
 }
 
 function makeQuoteNo(value: string) {
-  const date = value || todayIso();
-  return `QT-${date.replace(/-/g, '')}-01`;
+  const year = (value || todayIso()).slice(0, 4);
+  return `Q-${year}-145`;
 }
 
 function aiText(value: unknown) {
@@ -93,13 +103,11 @@ function aiText(value: unknown) {
 }
 
 function aiNumberText(value: unknown) {
-  const text = aiText(value)
+  return aiText(value)
     .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
     .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
     .replace(/[٬,]/g, '')
     .replace(/[^0-9.]/g, '');
-
-  return text;
 }
 
 function parseAiQuotation(rawText: string): AiQuotationPayload {
@@ -163,29 +171,26 @@ function defaultForm(): QuotationForm {
     quoteNo: makeQuoteNo(date),
     date,
     companyName: 'مؤسسة صقر الجنوب',
-    customer: 'شركة بلت',
-    region: 'خميس مشيط • أبها',
-    workDays: 'الدوام الشهري: 26 يوم عمل',
-    workHours: 'ساعات العمل: 8 ساعات يوميًا',
-    housingDiesel: 'السكن والديزل حسب الاتفاق',
-    vatNote: 'الأسعار لا تشمل ضريبة القيمة المضافة',
+    companyActivity: 'لتأجير المعدات والرافعات',
+    crNumber: '702529684',
+    customer: '',
+    region: 'سراة عبيدة • خميس مشيط • أبها',
+    workDays: 'مدة العمل: عشرة أيام (10) أيام.',
+    workHours: 'ساعات العمل: 8 ساعات يوميًا.',
+    housingDiesel: 'شامل توفير سائق مؤهل وتشغيل آمن للمعدة.',
+    vatNote: 'الأسعار غير شاملة ضريبة القيمة المضافة.',
     extraNote: '',
+    customTerms: [...DEFAULT_TERMS],
+    stampMode: 'auto',
+    stampImage: '',
     items: [
       {
         id: uid(),
-        equipment: 'كرين',
-        description: '25 طن',
+        equipment: 'كرين 25 طن',
+        description: '',
         quantity: '1',
-        monthly: '17000',
-        daily: '',
-      },
-      {
-        id: uid(),
-        equipment: 'بوم ترك',
-        description: '5 طن',
-        quantity: '1',
-        monthly: '14000',
-        daily: '',
+        monthly: '',
+        daily: '1300',
       },
     ],
   };
@@ -201,22 +206,10 @@ function migrateSaved(saved: unknown): QuotationForm {
   const items: QuotationItem[] = oldItems.length
     ? oldItems.slice(0, 6).map((raw, index) => {
         const item = (raw || {}) as Record<string, unknown>;
-        const oldEquipment = String(item.equipment || '');
-        let equipment = oldEquipment;
-        let description = String(item.description || '');
-
-        if (!description && oldEquipment) {
-          const match = oldEquipment.match(/^(كرين|بوم ترك|سطحة|جي سي بي|رافعة شوكية)\s*(.*)$/);
-          if (match) {
-            equipment = match[1];
-            description = match[2] || '';
-          }
-        }
-
         return {
           id: String(item.id || `${uid()}-${index}`),
-          equipment,
-          description,
+          equipment: String(item.equipment || ''),
+          description: String(item.description || ''),
           quantity: String(item.quantity || '1'),
           monthly: String(item.monthly || ''),
           daily: String(item.daily || ''),
@@ -224,18 +217,30 @@ function migrateSaved(saved: unknown): QuotationForm {
       })
     : base.items;
 
+  const savedTerms = Array.isArray(parsed.customTerms)
+    ? parsed.customTerms.map((t) => String(t || ''))
+    : base.customTerms;
+
   return {
     ...base,
     quoteNo: String(parsed.quoteNo || base.quoteNo),
     date: String(parsed.date || base.date),
     companyName: String(parsed.companyName || base.companyName),
-    customer: String(parsed.customer || base.customer),
+    companyActivity: String(parsed.companyActivity || base.companyActivity),
+    crNumber: String(parsed.crNumber || base.crNumber),
+    customer: parsed.customer !== undefined ? String(parsed.customer) : base.customer,
     region: String(parsed.region || base.region),
     workDays: String(parsed.workDays || base.workDays),
     workHours: String(parsed.workHours || base.workHours),
     housingDiesel: String(parsed.housingDiesel || base.housingDiesel),
     vatNote: String(parsed.vatNote || base.vatNote),
     extraNote: String(parsed.extraNote || ''),
+    customTerms: savedTerms,
+    stampMode:
+      parsed.stampMode === 'image' || parsed.stampMode === 'none'
+        ? parsed.stampMode
+        : 'auto',
+    stampImage: String(parsed.stampImage || ''),
     items,
   };
 }
@@ -283,20 +288,49 @@ function Field({
 export function QuotationProPage() {
   const [form, setForm] = useState<QuotationForm>(() => {
     try {
-      const savedV2 = localStorage.getItem(STORAGE_KEY);
-      if (savedV2) return migrateSaved(JSON.parse(savedV2));
+      const savedV3 = localStorage.getItem(STORAGE_KEY);
+      if (savedV3) return migrateSaved(JSON.parse(savedV3));
 
-      const old = localStorage.getItem(OLD_STORAGE_KEY);
-      if (old) return migrateSaved(JSON.parse(old));
+      const oldV2 = localStorage.getItem(OLD_STORAGE_KEY);
+      if (oldV2) return migrateSaved(JSON.parse(oldV2));
     } catch (error) {
       console.error('Quotation load error:', error);
     }
     return defaultForm();
   });
 
+  const [presets, setPresets] = useState<CompanyPreset[]>(() => {
+    try {
+      const raw = localStorage.getItem(PRESETS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'preset-saqr',
+        companyName: 'مؤسسة صقر الجنوب',
+        companyActivity: 'لتأجير المعدات والرافعات',
+        crNumber: '702529684',
+        stampMode: 'auto',
+      },
+      {
+        id: 'preset-janoob',
+        companyName: 'كرينات ورافعات الجنوب',
+        companyActivity: 'لتأجير الكرينات والمعدات الثقيلة',
+        crNumber: '702529684',
+        stampMode: 'auto',
+      },
+    ];
+  });
+
   const [previewOpen, setPreviewOpen] = useState(false);
   const [busy, setBusy] = useState<'pdf' | 'image' | 'share' | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const stampInputRef = useRef<HTMLInputElement | null>(null);
   const [aiImportOpen, setAiImportOpen] = useState(false);
   const [aiImportText, setAiImportText] = useState('');
   const [aiImportError, setAiImportError] = useState('');
@@ -313,6 +347,14 @@ export function QuotationProPage() {
       console.error('Quotation save error:', error);
     }
   }, [form]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(presets));
+    } catch {
+      // ignore
+    }
+  }, [presets]);
 
   useEffect(() => {
     try {
@@ -334,7 +376,6 @@ export function QuotationProPage() {
     } catch (error) {
       console.error('AI quotation URL import error:', error);
     }
-    // يعمل مرة واحدة عند فتح صفحة عرض السعر من رابط واتساب.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -401,6 +442,80 @@ export function QuotationProPage() {
         items: current.items.filter((item) => item.id !== id),
       };
     });
+  }
+
+  const termsList = form.customTerms || DEFAULT_TERMS;
+
+  function updateTerm(index: number, value: string) {
+    const next = [...termsList];
+    next[index] = value;
+    update('customTerms', next);
+  }
+
+  function addTerm() {
+    if (termsList.length >= 10) {
+      window.alert('الحد الأقصى 10 شروط في الصفحة الواحدة.');
+      return;
+    }
+    update('customTerms', [...termsList, '']);
+  }
+
+  function removeTerm(index: number) {
+    if (termsList.length <= 1) return;
+    update(
+      'customTerms',
+      termsList.filter((_, i) => i !== index)
+    );
+  }
+
+  function saveCurrentAsPreset() {
+    const name = form.companyName.trim();
+    if (!name) {
+      window.alert('اكتب اسم المؤسسة أو الشركة أولاً.');
+      return;
+    }
+    const newPreset: CompanyPreset = {
+      id: uid(),
+      companyName: name,
+      companyActivity: form.companyActivity.trim() || 'لتأجير المعدات والرافعات',
+      crNumber: form.crNumber.trim() || '702529684',
+      stampMode: form.stampMode || 'auto',
+      stampImage: form.stampImage || '',
+    };
+    setPresets((prev) => [
+      newPreset,
+      ...prev.filter((p) => p.companyName !== name),
+    ]);
+    window.alert(`تم حفظ قالب "${name}" بنجاح للتبديل السريع لاحقاً.`);
+  }
+
+  function applyPreset(preset: CompanyPreset) {
+    setForm((prev) => ({
+      ...prev,
+      companyName: preset.companyName,
+      companyActivity: preset.companyActivity,
+      crNumber: preset.crNumber,
+      stampMode: preset.stampMode,
+      stampImage: preset.stampImage || prev.stampImage,
+    }));
+  }
+
+  function handleStampUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      if (result) {
+        setForm((prev) => ({
+          ...prev,
+          stampMode: 'image',
+          stampImage: result,
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
   }
 
   async function capturePaper() {
@@ -517,7 +632,7 @@ export function QuotationProPage() {
 
       await Share.share({
         title: 'عرض سعر',
-        text: `عرض سعر من ${form.companyName} إلى ${form.customer}`,
+        text: `عرض سعر من ${form.companyName} ${form.customer ? `إلى ${form.customer}` : ''}`.trim(),
         url: file.uri,
         dialogTitle: 'مشاركة عرض السعر',
       });
@@ -531,19 +646,26 @@ export function QuotationProPage() {
 
   function applyAiPayload(payload: AiQuotationPayload) {
     const importedItems = makeItemsFromAi(payload.items);
+    const aiTerms = Array.isArray(payload.customTerms)
+      ? payload.customTerms.map((t) => aiText(t)).filter(Boolean)
+      : [
+          aiText(payload.workDays),
+          aiText(payload.workHours),
+          aiText(payload.housingDiesel),
+          aiText(payload.vatNote),
+          aiText(payload.extraNote),
+        ].filter(Boolean);
 
     setForm((current) => ({
       ...current,
       quoteNo: makeQuoteNo(todayIso()),
       date: todayIso(),
       companyName: aiText(payload.companyName) || current.companyName,
+      companyActivity: aiText(payload.companyActivity) || current.companyActivity,
+      crNumber: aiText(payload.crNumber) || current.crNumber,
       customer: aiText(payload.customer) || current.customer,
       region: aiText(payload.region) || current.region,
-      workDays: aiText(payload.workDays) || current.workDays,
-      workHours: aiText(payload.workHours) || current.workHours,
-      housingDiesel: aiText(payload.housingDiesel) || current.housingDiesel,
-      vatNote: aiText(payload.vatNote) || current.vatNote,
-      extraNote: aiText(payload.extraNote),
+      customTerms: aiTerms.length ? aiTerms : current.customTerms,
       items: importedItems.length ? importedItems : current.items,
     }));
   }
@@ -558,7 +680,7 @@ export function QuotationProPage() {
         setAiImportText(clipboardText);
       }
     } catch {
-      // بعض أجهزة أندرويد تمنع قراءة الحافظة تلقائياً؛ يمكن اللصق يدوياً.
+      // manual paste fallback
     }
   }
 
@@ -581,10 +703,17 @@ export function QuotationProPage() {
   }
 
   function resetNewQuotation() {
-    if (!window.confirm('بدء عرض سعر جديد؟ سيتم مسح بيانات عرض السعر الحالي فقط.')) {
+    if (!window.confirm('بدء عرض سعر جديد؟ سيتم إعادة تعبئة النموذج الافتراضي.')) {
       return;
     }
-    setForm(defaultForm());
+    setForm((prev) => ({
+      ...defaultForm(),
+      companyName: prev.companyName,
+      companyActivity: prev.companyActivity,
+      crNumber: prev.crNumber,
+      stampMode: prev.stampMode,
+      stampImage: prev.stampImage,
+    }));
   }
 
   return (
@@ -603,11 +732,11 @@ export function QuotationProPage() {
             <div>
               <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-amber-300/20 bg-amber-400/10 px-3 py-1.5 text-[10px] font-black text-amber-300">
                 <Building2 size={14} />
-                الخانات كلها قابلة للتعديل
+                الخانات كلها قابلة للتعديل + ختم رسمي
               </div>
               <h1 className="text-[24px] font-black text-white">عرض سعر احترافي</h1>
               <p className="mt-2 max-w-[310px] text-[11px] leading-5 text-slate-300">
-                اسم المؤسسة والعميل والمعدات والوصف والعدد والأسعار والشروط تتغير من هنا ثم تحفظ PDF أو صورة.
+                عدّل اسم المؤسسة والنشاط والختم والجدول والشروط، ثم عاين أو احفظ PDF وصورة بنفس التصميم الرسمي.
               </p>
             </div>
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-amber-300/25 bg-amber-400/10 text-amber-300">
@@ -617,8 +746,8 @@ export function QuotationProPage() {
         </section>
 
         <section className="mb-4 rounded-[24px] border border-white/8 bg-slate-900/70 p-4">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-black text-white">بيانات العرض والشركات</h2>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-black text-white">بيانات المؤسسة والعرض</h2>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -639,22 +768,71 @@ export function QuotationProPage() {
             </div>
           </div>
 
+          <div className="mb-4 rounded-2xl border border-white/8 bg-slate-950/45 p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10px] font-black text-amber-300">
+                مؤسساتي المحفوظة (اضغط للتبديل الفوري):
+              </span>
+              <button
+                type="button"
+                onClick={saveCurrentAsPreset}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-400/15 px-2.5 py-1 text-[10px] font-black text-amber-300"
+              >
+                <BookmarkCheck size={13} />
+                حفظ المؤسسة الحالية
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {presets.map((preset) => {
+                const active = preset.companyName === form.companyName;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`rounded-xl px-3 py-1.5 text-[11px] font-black transition ${
+                      active
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'border border-white/10 bg-white/5 text-slate-200'
+                    }`}
+                  >
+                    {preset.companyName}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field
-              label="اسم المؤسسة التي تقدم العرض"
+              label="اسم المؤسسة / الشركة (يظهر في الترويسة والختم)"
               value={form.companyName}
               placeholder="مثال: مؤسسة صقر الجنوب"
               onChange={(value) => update('companyName', value)}
             />
             <Field
-              label="اسم الشركة المستلمة للعرض"
+              label="النشاط التجاري (تحت الاسم وداخل الختم)"
+              value={form.companyActivity}
+              placeholder="مثال: لتأجير المعدات والرافعات"
+              onChange={(value) => update('companyActivity', value)}
+            />
+            <Field
+              label="رقم السجل التجاري (س.ت داخل الختم)"
+              value={form.crNumber}
+              placeholder="مثال: 702529684"
+              inputMode="numeric"
+              onChange={(value) => update('crNumber', value)}
+            />
+            <Field
+              label="اسم الجهة المستلمة للعرض (اتركه فارغاً لـ السادة / المحترمين)"
               value={form.customer}
-              placeholder="مثال: شركة بلت"
+              placeholder="مثال: شركة بلت (أو اتركه فارغاً)"
               onChange={(value) => update('customer', value)}
             />
             <Field
               label="رقم عرض السعر"
               value={form.quoteNo}
+              placeholder="Q-2026-145"
               onChange={(value) => update('quoteNo', value)}
             />
             <Field
@@ -663,11 +841,55 @@ export function QuotationProPage() {
               value={form.date}
               onChange={updateDate}
             />
-            <Field
-              label="الموقع / منطقة الخدمة"
-              value={form.region}
-              placeholder="خميس مشيط • أبها"
-              onChange={(value) => update('region', value)}
+          </div>
+
+          <div className="mt-4 rounded-2xl border border-white/8 bg-slate-950/45 p-3">
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-black text-slate-200">
+              <Stamp size={15} className="text-amber-300" />
+              خيارات الختم في أسفل الورقة
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => update('stampMode', 'auto')}
+                className={`rounded-xl py-2.5 text-[11px] font-black transition ${
+                  (form.stampMode || 'auto') === 'auto'
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                ختم بيضاوي تلقائي
+              </button>
+              <button
+                type="button"
+                onClick={() => stampInputRef.current?.click()}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 text-[11px] font-black transition ${
+                  form.stampMode === 'image'
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                <Upload size={13} />
+                رفع صورة ختم
+              </button>
+              <button
+                type="button"
+                onClick={() => update('stampMode', 'none')}
+                className={`rounded-xl py-2.5 text-[11px] font-black transition ${
+                  form.stampMode === 'none'
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                بدون ختم
+              </button>
+            </div>
+            <input
+              ref={stampInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleStampUpload}
+              className="hidden"
             />
           </div>
         </section>
@@ -675,9 +897,9 @@ export function QuotationProPage() {
         <section className="mb-4 rounded-[24px] border border-white/8 bg-slate-900/70 p-4">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-black text-white">المعدات والأسعار</h2>
-              <p className="mt-1 text-[9px] text-slate-500">
-                ترتيب الجدول: م • المعدات • الوصف • العدد • الإيجار الشهري • الإيجار اليومي
+              <h2 className="text-sm font-black text-white">جدول المعدات والأسعار</h2>
+              <p className="mt-1 text-[10px] text-slate-400">
+                اكتب نوع المعدة والسعر (يومي أو شهري) والعدد كما تريد ظهوره في الجدول
               </p>
             </div>
             <button
@@ -711,18 +933,26 @@ export function QuotationProPage() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <Field
-                    label="المعدات"
+                    label="نوع المعدة"
                     value={item.equipment}
-                    placeholder="كرين"
+                    placeholder="مثال: كرين 25 طن"
                     onChange={(value) => updateItem(item.id, 'equipment', value)}
                   />
                   <Field
-                    label="الوصف"
-                    value={item.description}
-                    placeholder="50 طن"
-                    onChange={(value) => updateItem(item.id, 'description', value)}
+                    label="الإيجار اليومي (ريال سعودي)"
+                    value={item.daily}
+                    placeholder="مثال: 1300"
+                    inputMode="decimal"
+                    onChange={(value) => updateItem(item.id, 'daily', value)}
+                  />
+                  <Field
+                    label="الإيجار الشهري (اختياري)"
+                    value={item.monthly}
+                    placeholder="اتركه فارغاً للإيجار اليومي فقط"
+                    inputMode="decimal"
+                    onChange={(value) => updateItem(item.id, 'monthly', value)}
                   />
                   <Field
                     label="العدد"
@@ -731,20 +961,6 @@ export function QuotationProPage() {
                     inputMode="numeric"
                     onChange={(value) => updateItem(item.id, 'quantity', value)}
                   />
-                  <Field
-                    label="الإيجار الشهري"
-                    value={item.monthly}
-                    placeholder="مثال: 25000"
-                    inputMode="decimal"
-                    onChange={(value) => updateItem(item.id, 'monthly', value)}
-                  />
-                  <Field
-                    label="الإيجار اليومي"
-                    value={item.daily}
-                    placeholder="مثال: 1500"
-                    inputMode="decimal"
-                    onChange={(value) => updateItem(item.id, 'daily', value)}
-                  />
                 </div>
               </div>
             ))}
@@ -752,41 +968,45 @@ export function QuotationProPage() {
         </section>
 
         <section className="mb-4 rounded-[24px] border border-white/8 bg-slate-900/70 p-4">
-          <h2 className="mb-4 text-sm font-black text-white">الشروط</h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field
-              label="الدوام الشهري"
-              value={form.workDays}
-              onChange={(value) => update('workDays', value)}
-            />
-            <Field
-              label="ساعات العمل"
-              value={form.workHours}
-              onChange={(value) => update('workHours', value)}
-            />
-            <Field
-              label="السكن والديزل"
-              value={form.housingDiesel}
-              onChange={(value) => update('housingDiesel', value)}
-            />
-            <Field
-              label="الضريبة"
-              value={form.vatNote}
-              onChange={(value) => update('vatNote', value)}
-            />
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-white">شروط التشغيل والخدمات</h2>
+              <p className="mt-1 text-[10px] text-slate-400">
+                عدّل أي شرط أو احذفه أو أضف شرطاً جديداً ليظهر داخل الصندوق
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={addTerm}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/10 px-3 text-[11px] font-black text-amber-300"
+            >
+              <Plus size={15} />
+              إضافة شرط
+            </button>
           </div>
 
-          <label className="mt-4 block">
-            <span className="mb-2 block text-[11px] font-black text-slate-300">
-              ملاحظة إضافية - اختيارية
-            </span>
-            <textarea
-              value={form.extraNote}
-              onChange={(event) => update('extraNote', event.target.value)}
-              rows={2}
-              className="w-full resize-none rounded-2xl border border-white/10 bg-slate-950/55 p-4 text-right text-sm font-bold text-white outline-none focus:border-amber-400/60"
-            />
-          </label>
+          <div className="space-y-2.5">
+            {termsList.map((term, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={term}
+                  onChange={(e) => updateTerm(index, e.target.value)}
+                  placeholder={`الشرط رقم ${index + 1}`}
+                  className="h-11 flex-1 rounded-xl border border-white/10 bg-slate-950/55 px-3.5 text-right text-xs font-bold text-white outline-none focus:border-amber-400/60"
+                />
+                <button
+                  type="button"
+                  disabled={termsList.length <= 1}
+                  onClick={() => removeTerm(index)}
+                  className="inline-flex h-11 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-400/10 text-rose-300 disabled:opacity-25"
+                  aria-label="حذف الشرط"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            ))}
+          </div>
         </section>
 
         <section className="grid grid-cols-2 gap-3">
@@ -849,7 +1069,7 @@ export function QuotationProPage() {
                 <div>
                   <div className="text-sm font-black text-white">استيراد طلب من ذكاء واتساب</div>
                   <div className="mt-1 text-[10px] leading-5 text-slate-400">
-                    الصق رسالة BAKRQUOTE التي جهزها الذكاء الاصطناعي، وسيتم تعبئة اسم الشركة والمعدات والعدد والأسعار والشروط تلقائياً.
+                    الصق رسالة BAKRQUOTE التي جهزها الذكاء الاصطناعي، وسيتم تعبئة البيانات تلقائياً.
                   </div>
                 </div>
                 <button
@@ -869,7 +1089,7 @@ export function QuotationProPage() {
                 }}
                 rows={11}
                 dir="ltr"
-                placeholder={'BAKRQUOTE\n{\n  "customer": "شركة بلت",\n  "items": [{"equipment":"كرين","description":"25 طن","quantity":2,"monthly":50000,"daily":2500}]\n}'}
+                placeholder={'BAKRQUOTE\n{\n  "customer": "شركة بلت",\n  "items": [{"equipment":"كرين 25 طن","quantity":1,"daily":1300}]\n}'}
                 className="w-full resize-none rounded-2xl border border-white/10 bg-slate-950/70 p-4 text-left font-mono text-[11px] leading-5 text-white outline-none focus:border-emerald-300/40"
               />
 
@@ -906,7 +1126,7 @@ export function QuotationProPage() {
               <div>
                 <div className="text-sm font-black text-white">معاينة عرض السعر</div>
                 <div className="mt-1 text-[9px] font-bold text-slate-400">
-                  نفس الشكل الذي سيحفظ داخل PDF
+                  نفس الشكل الذي سيحفظ داخل PDF والصورة
                 </div>
               </div>
               <button
@@ -945,4 +1165,4 @@ export function QuotationProPage() {
       </div>
     </AppLayout>
   );
-                    }
+}
