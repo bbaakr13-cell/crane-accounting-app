@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type PointerEvent,
 } from 'react';
 
 import html2canvas from 'html2canvas';
@@ -19,10 +20,12 @@ import { Share } from '@capacitor/share';
 import {
   BookmarkCheck,
   Building2,
+  Eraser,
   Eye,
   FileDown,
   FileImage,
   FileText,
+  PenTool,
   Plus,
   RotateCcw,
   Share2,
@@ -44,15 +47,22 @@ export type { QuotationForm, QuotationItem };
 type CompanyPreset = {
   id: string;
   companyName: string;
+  companyNameEn: string;
   companyActivity: string;
+  companyActivityEn: string;
   crNumber: string;
+  region: string;
   stampMode: 'auto' | 'image' | 'none';
   stampImage?: string;
+  signatureMode: 'auto' | 'draw' | 'image' | 'none';
+  signatureImage?: string;
 };
 
 type AiQuotationPayload = {
   companyName?: unknown;
+  companyNameEn?: unknown;
   companyActivity?: unknown;
+  companyActivityEn?: unknown;
   crNumber?: unknown;
   customer?: unknown;
   region?: unknown;
@@ -65,9 +75,9 @@ type AiQuotationPayload = {
   items?: unknown;
 };
 
-const STORAGE_KEY = 'bakr_pro_professional_quotation_v3';
-const OLD_STORAGE_KEY = 'bakr_pro_professional_quotation_v2';
-const PRESETS_STORAGE_KEY = 'bakr_pro_company_presets_v1';
+const STORAGE_KEY = 'bakr_pro_professional_quotation_v4';
+const OLD_STORAGE_KEY = 'bakr_pro_professional_quotation_v3';
+const PRESETS_STORAGE_KEY = 'bakr_pro_company_presets_v2';
 const PAPER_WIDTH = 794;
 const PAPER_HEIGHT = 1123;
 
@@ -171,10 +181,12 @@ function defaultForm(): QuotationForm {
     quoteNo: makeQuoteNo(date),
     date,
     companyName: 'مؤسسة صقر الجنوب',
+    companyNameEn: 'SAQR AL-JANOUB EST.',
     companyActivity: 'لتأجير المعدات والرافعات',
+    companyActivityEn: 'For Equipment & Cranes Rental',
     crNumber: '702529684',
-    customer: '',
-    region: 'سراة عبيدة • خميس مشيط • أبها',
+    customer: 'شركة بلت',
+    region: 'خميس مشيط • أبها • المنطقة الجنوبية',
     workDays: 'مدة العمل: عشرة أيام (10) أيام.',
     workHours: 'ساعات العمل: 8 ساعات يوميًا.',
     housingDiesel: 'شامل توفير سائق مؤهل وتشغيل آمن للمعدة.',
@@ -183,14 +195,24 @@ function defaultForm(): QuotationForm {
     customTerms: [...DEFAULT_TERMS],
     stampMode: 'auto',
     stampImage: '',
+    signatureMode: 'auto',
+    signatureImage: '',
     items: [
       {
         id: uid(),
         equipment: 'كرين 25 طن',
         description: '',
         quantity: '1',
-        monthly: '',
-        daily: '1300',
+        monthly: '17000',
+        daily: '',
+      },
+      {
+        id: uid(),
+        equipment: 'بوم ترك 5 طن',
+        description: '',
+        quantity: '1',
+        monthly: '14000',
+        daily: '',
       },
     ],
   };
@@ -226,7 +248,9 @@ function migrateSaved(saved: unknown): QuotationForm {
     quoteNo: String(parsed.quoteNo || base.quoteNo),
     date: String(parsed.date || base.date),
     companyName: String(parsed.companyName || base.companyName),
+    companyNameEn: String(parsed.companyNameEn || base.companyNameEn),
     companyActivity: String(parsed.companyActivity || base.companyActivity),
+    companyActivityEn: String(parsed.companyActivityEn || base.companyActivityEn),
     crNumber: String(parsed.crNumber || base.crNumber),
     customer: parsed.customer !== undefined ? String(parsed.customer) : base.customer,
     region: String(parsed.region || base.region),
@@ -241,6 +265,13 @@ function migrateSaved(saved: unknown): QuotationForm {
         ? parsed.stampMode
         : 'auto',
     stampImage: String(parsed.stampImage || ''),
+    signatureMode:
+      parsed.signatureMode === 'draw' ||
+      parsed.signatureMode === 'image' ||
+      parsed.signatureMode === 'none'
+        ? parsed.signatureMode
+        : 'auto',
+    signatureImage: String(parsed.signatureImage || ''),
     items,
   };
 }
@@ -260,6 +291,7 @@ function Field({
   type = 'text',
   placeholder,
   inputMode,
+  dir = 'rtl',
 }: {
   label: string;
   value: string;
@@ -267,6 +299,7 @@ function Field({
   type?: string;
   placeholder?: string;
   inputMode?: 'text' | 'numeric' | 'decimal';
+  dir?: 'rtl' | 'ltr';
 }) {
   return (
     <label className="block">
@@ -275,11 +308,14 @@ function Field({
       </span>
       <input
         type={type}
+        dir={dir}
         value={value}
         inputMode={inputMode}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        className="h-12 w-full rounded-2xl border border-white/10 bg-slate-950/55 px-4 text-right text-sm font-bold text-white outline-none transition focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/10"
+        className={`h-12 w-full rounded-2xl border border-white/10 bg-slate-950/55 px-4 text-sm font-bold text-white outline-none transition focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/10 ${
+          dir === 'ltr' ? 'text-left' : 'text-right'
+        }`}
       />
     </label>
   );
@@ -288,11 +324,11 @@ function Field({
 export function QuotationProPage() {
   const [form, setForm] = useState<QuotationForm>(() => {
     try {
-      const savedV3 = localStorage.getItem(STORAGE_KEY);
-      if (savedV3) return migrateSaved(JSON.parse(savedV3));
+      const savedV4 = localStorage.getItem(STORAGE_KEY);
+      if (savedV4) return migrateSaved(JSON.parse(savedV4));
 
-      const oldV2 = localStorage.getItem(OLD_STORAGE_KEY);
-      if (oldV2) return migrateSaved(JSON.parse(oldV2));
+      const oldV3 = localStorage.getItem(OLD_STORAGE_KEY);
+      if (oldV3) return migrateSaved(JSON.parse(oldV3));
     } catch (error) {
       console.error('Quotation load error:', error);
     }
@@ -313,24 +349,37 @@ export function QuotationProPage() {
       {
         id: 'preset-saqr',
         companyName: 'مؤسسة صقر الجنوب',
+        companyNameEn: 'SAQR AL-JANOUB EST.',
         companyActivity: 'لتأجير المعدات والرافعات',
+        companyActivityEn: 'For Equipment & Cranes Rental',
         crNumber: '702529684',
+        region: 'خميس مشيط • أبها • المنطقة الجنوبية',
         stampMode: 'auto',
+        signatureMode: 'auto',
       },
       {
         id: 'preset-janoob',
         companyName: 'كرينات ورافعات الجنوب',
+        companyNameEn: 'AL-JANOUB CRANES & LIFTS',
         companyActivity: 'لتأجير الكرينات والمعدات الثقيلة',
+        companyActivityEn: 'Heavy Equipment & Cranes Rental',
         crNumber: '702529684',
+        region: 'خميس مشيط • أبها • المنطقة الجنوبية',
         stampMode: 'auto',
+        signatureMode: 'auto',
       },
     ];
   });
 
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [drawSignOpen, setDrawSignOpen] = useState(false);
   const [busy, setBusy] = useState<'pdf' | 'image' | 'share' | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
   const stampInputRef = useRef<HTMLInputElement | null>(null);
+  const signInputRef = useRef<HTMLInputElement | null>(null);
+  const signCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDrawingRef = useRef(false);
+
   const [aiImportOpen, setAiImportOpen] = useState(false);
   const [aiImportText, setAiImportText] = useState('');
   const [aiImportError, setAiImportError] = useState('');
@@ -477,10 +526,15 @@ export function QuotationProPage() {
     const newPreset: CompanyPreset = {
       id: uid(),
       companyName: name,
+      companyNameEn: form.companyNameEn?.trim() || 'SAQR AL-JANOUB EST.',
       companyActivity: form.companyActivity.trim() || 'لتأجير المعدات والرافعات',
+      companyActivityEn: form.companyActivityEn?.trim() || 'For Equipment & Cranes Rental',
       crNumber: form.crNumber.trim() || '702529684',
+      region: form.region.trim() || 'خميس مشيط • أبها • المنطقة الجنوبية',
       stampMode: form.stampMode || 'auto',
       stampImage: form.stampImage || '',
+      signatureMode: form.signatureMode || 'auto',
+      signatureImage: form.signatureImage || '',
     };
     setPresets((prev) => [
       newPreset,
@@ -493,10 +547,15 @@ export function QuotationProPage() {
     setForm((prev) => ({
       ...prev,
       companyName: preset.companyName,
+      companyNameEn: preset.companyNameEn,
       companyActivity: preset.companyActivity,
+      companyActivityEn: preset.companyActivityEn,
       crNumber: preset.crNumber,
+      region: preset.region || prev.region,
       stampMode: preset.stampMode,
       stampImage: preset.stampImage || prev.stampImage,
+      signatureMode: preset.signatureMode,
+      signatureImage: preset.signatureImage || prev.signatureImage,
     }));
   }
 
@@ -516,6 +575,87 @@ export function QuotationProPage() {
     };
     reader.readAsDataURL(file);
     event.target.value = '';
+  }
+
+  function handleSignatureUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      if (result) {
+        setForm((prev) => ({
+          ...prev,
+          signatureMode: 'image',
+          signatureImage: result,
+        }));
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  }
+
+  function clearSignCanvas() {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function getCanvasCoords(event: PointerEvent<HTMLCanvasElement>) {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
+    };
+  }
+
+  function startDraw(event: PointerEvent<HTMLCanvasElement>) {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    isDrawingRef.current = true;
+    const { x, y } = getCanvasCoords(event);
+    ctx.strokeStyle = '#163c8c';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  }
+
+  function moveDraw(event: PointerEvent<HTMLCanvasElement>) {
+    if (!isDrawingRef.current) return;
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getCanvasCoords(event);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+
+  function endDraw() {
+    isDrawingRef.current = false;
+  }
+
+  function saveDrawnSignature() {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const dataUrl = canvas.toDataURL('image/png');
+    setForm((prev) => ({
+      ...prev,
+      signatureMode: 'draw',
+      signatureImage: dataUrl,
+    }));
+    setDrawSignOpen(false);
   }
 
   async function capturePaper() {
@@ -661,7 +801,9 @@ export function QuotationProPage() {
       quoteNo: makeQuoteNo(todayIso()),
       date: todayIso(),
       companyName: aiText(payload.companyName) || current.companyName,
+      companyNameEn: aiText(payload.companyNameEn) || current.companyNameEn,
       companyActivity: aiText(payload.companyActivity) || current.companyActivity,
+      companyActivityEn: aiText(payload.companyActivityEn) || current.companyActivityEn,
       crNumber: aiText(payload.crNumber) || current.crNumber,
       customer: aiText(payload.customer) || current.customer,
       region: aiText(payload.region) || current.region,
@@ -703,16 +845,21 @@ export function QuotationProPage() {
   }
 
   function resetNewQuotation() {
-    if (!window.confirm('بدء عرض سعر جديد؟ سيتم إعادة تعبئة النموذج الافتراضي.')) {
+    if (!window.confirm('بدء عرض سعر جديد؟ سيتم إعادة تعبئة النموذج مع الحفاظ على بيانات مؤسستك.')) {
       return;
     }
     setForm((prev) => ({
       ...defaultForm(),
       companyName: prev.companyName,
+      companyNameEn: prev.companyNameEn,
       companyActivity: prev.companyActivity,
+      companyActivityEn: prev.companyActivityEn,
       crNumber: prev.crNumber,
+      region: prev.region,
       stampMode: prev.stampMode,
       stampImage: prev.stampImage,
+      signatureMode: prev.signatureMode,
+      signatureImage: prev.signatureImage,
     }));
   }
 
@@ -732,11 +879,11 @@ export function QuotationProPage() {
             <div>
               <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-amber-300/20 bg-amber-400/10 px-3 py-1.5 text-[10px] font-black text-amber-300">
                 <Building2 size={14} />
-                الخانات كلها قابلة للتعديل + ختم رسمي
+                ترويسة ملكية عربي/إنجليزي + ختم وتوقيع
               </div>
               <h1 className="text-[24px] font-black text-white">عرض سعر احترافي</h1>
               <p className="mt-2 max-w-[310px] text-[11px] leading-5 text-slate-300">
-                عدّل اسم المؤسسة والنشاط والختم والجدول والشروط، ثم عاين أو احفظ PDF وصورة بنفس التصميم الرسمي.
+                عدّل اسم المؤسسة بالعربي والإنجليزي والختم والتوقيع والجدول والشروط، ثم احفظ PDF أو صورة.
               </p>
             </div>
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-amber-300/25 bg-amber-400/10 text-amber-300">
@@ -745,6 +892,7 @@ export function QuotationProPage() {
           </div>
         </section>
 
+        {/* بيانات المؤسسة والعرض */}
         <section className="mb-4 rounded-[24px] border border-white/8 bg-slate-900/70 p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-black text-white">بيانات المؤسسة والعرض</h2>
@@ -768,6 +916,7 @@ export function QuotationProPage() {
             </div>
           </div>
 
+          {/* التبديل السريع بين المؤسسات المحفوظة */}
           <div className="mb-4 rounded-2xl border border-white/8 bg-slate-950/45 p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[10px] font-black text-amber-300">
@@ -805,28 +954,42 @@ export function QuotationProPage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field
-              label="اسم المؤسسة / الشركة (يظهر في الترويسة والختم)"
+              label="اسم المؤسسة / الشركة (بالعربي)"
               value={form.companyName}
               placeholder="مثال: مؤسسة صقر الجنوب"
               onChange={(value) => update('companyName', value)}
             />
             <Field
-              label="النشاط التجاري (تحت الاسم وداخل الختم)"
+              label="اسم المؤسسة / الشركة (بالإنجليزية)"
+              dir="ltr"
+              value={form.companyNameEn || ''}
+              placeholder="SAQR AL-JANOUB EST."
+              onChange={(value) => update('companyNameEn', value)}
+            />
+            <Field
+              label="النشاط التجاري (بالعربي)"
               value={form.companyActivity}
               placeholder="مثال: لتأجير المعدات والرافعات"
               onChange={(value) => update('companyActivity', value)}
             />
             <Field
+              label="النشاط التجاري (بالإنجليزية)"
+              dir="ltr"
+              value={form.companyActivityEn || ''}
+              placeholder="For Equipment & Cranes Rental"
+              onChange={(value) => update('companyActivityEn', value)}
+            />
+            <Field
               label="رقم السجل التجاري (س.ت داخل الختم)"
               value={form.crNumber}
-              placeholder="مثال: 702529684"
+              placeholder="702529684"
               inputMode="numeric"
               onChange={(value) => update('crNumber', value)}
             />
             <Field
               label="اسم الجهة المستلمة للعرض (اتركه فارغاً لـ السادة / المحترمين)"
               value={form.customer}
-              placeholder="مثال: شركة بلت (أو اتركه فارغاً)"
+              placeholder="مثال: شركة بلت"
               onChange={(value) => update('customer', value)}
             />
             <Field
@@ -841,12 +1004,21 @@ export function QuotationProPage() {
               value={form.date}
               onChange={updateDate}
             />
+            <div className="sm:col-span-2">
+              <Field
+                label="الشريط السفلي (المنطقة أو رقم التواصل)"
+                value={form.region}
+                placeholder="خميس مشيط • أبها • المنطقة الجنوبية"
+                onChange={(value) => update('region', value)}
+              />
+            </div>
           </div>
 
+          {/* خيارات الختم */}
           <div className="mt-4 rounded-2xl border border-white/8 bg-slate-950/45 p-3">
             <div className="mb-2 flex items-center gap-2 text-[11px] font-black text-slate-200">
               <Stamp size={15} className="text-amber-300" />
-              خيارات الختم في أسفل الورقة
+              خيارات الختم
             </div>
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -892,14 +1064,78 @@ export function QuotationProPage() {
               className="hidden"
             />
           </div>
+
+          {/* خيارات التوقيع */}
+          <div className="mt-3 rounded-2xl border border-white/8 bg-slate-950/45 p-3">
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-black text-slate-200">
+              <PenTool size={15} className="text-amber-300" />
+              خيارات التوقيع
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => update('signatureMode', 'auto')}
+                className={`rounded-xl py-2.5 text-[11px] font-black transition ${
+                  (form.signatureMode || 'auto') === 'auto'
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                توقيع رسمي جاهز
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawSignOpen(true)}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 text-[11px] font-black transition ${
+                  form.signatureMode === 'draw'
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                <PenTool size={13} />
+                توقيع باليد
+              </button>
+              <button
+                type="button"
+                onClick={() => signInputRef.current?.click()}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl py-2.5 text-[11px] font-black transition ${
+                  form.signatureMode === 'image'
+                    ? 'bg-sky-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                <Upload size={13} />
+                رفع توقيع
+              </button>
+              <button
+                type="button"
+                onClick={() => update('signatureMode', 'none')}
+                className={`rounded-xl py-2.5 text-[11px] font-black transition ${
+                  form.signatureMode === 'none'
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-white/6 text-slate-300'
+                }`}
+              >
+                بدون توقيع
+              </button>
+            </div>
+            <input
+              ref={signInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleSignatureUpload}
+              className="hidden"
+            />
+          </div>
         </section>
 
+        {/* جدول المعدات والأسعار */}
         <section className="mb-4 rounded-[24px] border border-white/8 bg-slate-900/70 p-4">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-black text-white">جدول المعدات والأسعار</h2>
               <p className="mt-1 text-[10px] text-slate-400">
-                اكتب نوع المعدة والسعر (يومي أو شهري) والعدد كما تريد ظهوره في الجدول
+                يُحسب الإجمالي تلقائياً في أسفل الجدول، والصفوف الفارغة تُخفى تلقائياً
               </p>
             </div>
             <button
@@ -941,18 +1177,18 @@ export function QuotationProPage() {
                     onChange={(value) => updateItem(item.id, 'equipment', value)}
                   />
                   <Field
-                    label="الإيجار اليومي (ريال سعودي)"
+                    label="الإيجار الشهري (ريال سعودي)"
+                    value={item.monthly}
+                    placeholder="مثال: 17000"
+                    inputMode="decimal"
+                    onChange={(value) => updateItem(item.id, 'monthly', value)}
+                  />
+                  <Field
+                    label="الإيجار اليومي (اختياري)"
                     value={item.daily}
                     placeholder="مثال: 1300"
                     inputMode="decimal"
                     onChange={(value) => updateItem(item.id, 'daily', value)}
-                  />
-                  <Field
-                    label="الإيجار الشهري (اختياري)"
-                    value={item.monthly}
-                    placeholder="اتركه فارغاً للإيجار اليومي فقط"
-                    inputMode="decimal"
-                    onChange={(value) => updateItem(item.id, 'monthly', value)}
                   />
                   <Field
                     label="العدد"
@@ -967,6 +1203,7 @@ export function QuotationProPage() {
           </div>
         </section>
 
+        {/* شروط التشغيل والخدمات */}
         <section className="mb-4 rounded-[24px] border border-white/8 bg-slate-900/70 p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div>
@@ -1009,6 +1246,7 @@ export function QuotationProPage() {
           </div>
         </section>
 
+        {/* أزرار المعاينة والحفظ والمشاركة */}
         <section className="grid grid-cols-2 gap-3">
           <button
             type="button"
@@ -1047,6 +1285,7 @@ export function QuotationProPage() {
           </button>
         </section>
 
+        {/* الورقة المخفية للتصدير عالي الدقة */}
         <div
           aria-hidden="true"
           style={{
@@ -1062,6 +1301,61 @@ export function QuotationProPage() {
           </div>
         </div>
 
+        {/* نافذة رسم التوقيع باليد */}
+        {drawSignOpen ? (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 p-3 backdrop-blur-md">
+            <div className="w-full max-w-md rounded-[26px] border border-amber-400/20 bg-slate-900 p-4 shadow-2xl">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-black text-white">ارسم توقيعك هنا</div>
+                  <div className="mt-0.5 text-[10px] text-slate-400">
+                    وقّع بإصبعك داخل المربع الأبيض ثم اضغط اعتماد التوقيع
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawSignOpen(false)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-2xl border-2 border-amber-400/40 bg-white">
+                <canvas
+                  ref={signCanvasRef}
+                  width={420}
+                  height={190}
+                  onPointerDown={startDraw}
+                  onPointerMove={moveDraw}
+                  onPointerUp={endDraw}
+                  onPointerCancel={endDraw}
+                  className="h-44 w-full touch-none cursor-crosshair"
+                />
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={clearSignCanvas}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-white/10 bg-white/5 px-3 py-3 text-xs font-black text-slate-200"
+                >
+                  <Eraser size={15} />
+                  مسح
+                </button>
+                <button
+                  type="button"
+                  onClick={saveDrawnSignature}
+                  className="rounded-2xl bg-amber-400 px-3 py-3 text-xs font-black text-slate-950"
+                >
+                  اعتماد التوقيع
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* نافذة استيراد واتساب AI */}
         {aiImportOpen ? (
           <div className="fixed inset-0 z-[110] flex items-end justify-center bg-slate-950/90 p-3 backdrop-blur-md sm:items-center">
             <div className="w-full max-w-xl rounded-[26px] border border-emerald-300/15 bg-slate-900 p-4 shadow-2xl">
@@ -1089,7 +1383,7 @@ export function QuotationProPage() {
                 }}
                 rows={11}
                 dir="ltr"
-                placeholder={'BAKRQUOTE\n{\n  "customer": "شركة بلت",\n  "items": [{"equipment":"كرين 25 طن","quantity":1,"daily":1300}]\n}'}
+                placeholder={'BAKRQUOTE\n{\n  "customer": "شركة بلت",\n  "items": [{"equipment":"كرين 25 طن","quantity":1,"monthly":17000}]\n}'}
                 className="w-full resize-none rounded-2xl border border-white/10 bg-slate-950/70 p-4 text-left font-mono text-[11px] leading-5 text-white outline-none focus:border-emerald-300/40"
               />
 
@@ -1120,6 +1414,7 @@ export function QuotationProPage() {
           </div>
         ) : null}
 
+        {/* نافذة المعاينة الحية */}
         {previewOpen ? (
           <div className="fixed inset-0 z-[100] flex flex-col bg-slate-950/95 p-3 backdrop-blur-md">
             <div className="mb-3 flex items-center justify-between">
