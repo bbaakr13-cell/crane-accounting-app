@@ -1,4 +1,3 @@
-
 import type { CSSProperties } from 'react';
 
 export type QuotationItem = {
@@ -106,7 +105,7 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
         flexDirection: 'column',
       }}
     >
-      {/* الترويسة العلوية المطابقة للتصميم */}
+      {/* الترويسة العلوية */}
       <header
         style={{
           display: 'grid',
@@ -117,7 +116,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
           borderBottom: `3px solid ${NAVY}`,
         }}
       >
-        {/* يمين: اسم المؤسسة والنشاط */}
         <div style={{ textAlign: 'right' }}>
           <div
             style={{
@@ -141,7 +139,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
           </div>
         </div>
 
-        {/* وسط: كبسولة عرض سعر Quotation */}
         <div style={{ display: 'flex', justifyContent: 'center' }}>
           <div
             style={{
@@ -178,7 +175,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
           </div>
         </div>
 
-        {/* يسار: التاريخ ورقم العرض */}
         <div
           style={{
             textAlign: 'left',
@@ -264,8 +260,16 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
               >
                 <th style={{ ...thStyle, width: 58 }}>م</th>
                 <th style={thStyle}>نوع المعدة</th>
-                {hasDaily && <th style={{ ...thStyle, width: hasMonthly ? 185 : 240 }}>الإيجار اليومي</th>}
-                {hasMonthly && <th style={{ ...thStyle, width: hasDaily ? 185 : 240 }}>الإيجار الشهري</th>}
+                {hasDaily && (
+                  <th style={{ ...thStyle, width: hasMonthly ? 185 : 240 }}>
+                    الإيجار اليومي
+                  </th>
+                )}
+                {hasMonthly && (
+                  <th style={{ ...thStyle, width: hasDaily ? 185 : 240 }}>
+                    الإيجار الشهري
+                  </th>
+                )}
                 <th style={{ ...thStyle, width: 105, borderLeft: 'none' }}>العدد</th>
               </tr>
             </thead>
@@ -286,12 +290,8 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
                   >
                     <td style={tdStyle}>{index + 1}</td>
                     <td style={tdStyle}>{fullEquipment || '—'}</td>
-                    {hasDaily && (
-                      <td style={tdStyle}>{moneySaudi(item.daily)}</td>
-                    )}
-                    {hasMonthly && (
-                      <td style={tdStyle}>{moneySaudi(item.monthly)}</td>
-                    )}
+                    {hasDaily && <td style={tdStyle}>{moneySaudi(item.daily)}</td>}
+                    {hasMonthly && <td style={tdStyle}>{moneySaudi(item.monthly)}</td>}
                     <td style={{ ...tdStyle, borderLeft: 'none' }}>
                       {item.quantity || '1'}
                     </td>
@@ -305,7 +305,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
 
       {/* شروط التشغيل والخدمات */}
       <section style={{ marginTop: 22 }}>
-        {/* لسان العنوان الكحلي المائل */}
         <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
           <div
             style={{
@@ -323,7 +322,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
           </div>
         </div>
 
-        {/* صندوق الشروط */}
         <div
           style={{
             border: `2px solid ${BORDER_NAVY}`,
@@ -392,7 +390,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
           gap: 30,
         }}
       >
-        {/* الختم */}
         <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 10 }}>
           <span style={{ fontSize: 18, fontWeight: 950, color: INK, whiteSpace: 'nowrap' }}>
             الختم :
@@ -442,7 +439,6 @@ export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
           </div>
         </div>
 
-        {/* التوقيع */}
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
           <span style={{ fontSize: 18, fontWeight: 950, color: INK, whiteSpace: 'nowrap' }}>
             التوقيع :
@@ -471,21 +467,11 @@ function OfficialOvalStamp({
   crNumber: string;
 }) {
   return (
-    <svg
-      width="206"
-      height="112"
-      viewBox="0 0 220 120"
-      style={{ overflow: 'visible' }}
-    >
+    <svg width="206" height="112" viewBox="0 0 220 120" style={{ overflow: 'visible' }}>
       <defs>
-        <path
-          id="stampTopArc"
-          d="M 24,66 A 86,44 0 0,1 196,66"
-          fill="none"
-        />
+        <path id="stampTopArc" d="M 24,66 A 86,44 0 0,1 196,66" fill="none" />
       </defs>
 
-      {/* الإطار البيضاوي الخارجي والداخلي */}
       <ellipse
         cx="110"
         cy="60"
@@ -505,7 +491,6 @@ function OfficialOvalStamp({
         strokeWidth="1.4"
       />
 
-      {/* اسم المؤسسة المقوس في الأعلى */}
       <text
         fill={STAMP_BLUE}
         fontSize={companyName.length > 20 ? '14.5' : '16.5'}
@@ -517,27 +502,13 @@ function OfficialOvalStamp({
         </textPath>
       </text>
 
-      {/* النجمتان الجانبيتان */}
-      <text
-        x="26"
-        y="67"
-        fill={STAMP_BLUE}
-        fontSize="14"
-        textAnchor="middle"
-      >
+      <text x="26" y="67" fill={STAMP_BLUE} fontSize="14" textAnchor="middle">
         ★
       </text>
-      <text
-        x="194"
-        y="67"
-        fill={STAMP_BLUE}
-        fontSize="14"
-        textAnchor="middle"
-      >
+      <text x="194" y="67" fill={STAMP_BLUE} fontSize="14" textAnchor="middle">
         ★
       </text>
 
-      {/* النشاط في المنتصف */}
       <text
         x="110"
         y="65"
@@ -550,7 +521,6 @@ function OfficialOvalStamp({
         {activity}
       </text>
 
-      {/* رقم السجل التجاري في الأسفل */}
       <text
         x="110"
         y="89"
