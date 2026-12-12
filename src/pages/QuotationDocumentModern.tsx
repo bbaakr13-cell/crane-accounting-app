@@ -1,6 +1,7 @@
+
 import type { CSSProperties } from 'react';
 
-type QuotationItem = {
+export type QuotationItem = {
   id: string;
   equipment: string;
   description: string;
@@ -9,10 +10,12 @@ type QuotationItem = {
   daily: string;
 };
 
-type QuotationForm = {
+export type QuotationForm = {
   quoteNo: string;
   date: string;
   companyName: string;
+  companyActivity: string;
+  crNumber: string;
   customer: string;
   region: string;
   workDays: string;
@@ -20,112 +23,71 @@ type QuotationForm = {
   housingDiesel: string;
   vatNote: string;
   extraNote: string;
+  customTerms?: string[];
+  stampMode?: 'auto' | 'image' | 'none';
+  stampImage?: string;
   items: QuotationItem[];
 };
 
 const PAPER_WIDTH = 794;
 const PAPER_HEIGHT = 1123;
 
-const NAVY = '#0a2a4a';
-const NAVY_2 = '#123e67';
-const GOLD = '#c8972f';
-const INK = '#13283b';
-const MUTED = '#68798a';
-const LINE = '#d8e1e8';
-const PALE = '#f4f7f9';
+const NAVY = '#0d2c4d';
+const NAVY_DARK = '#081d34';
+const BORDER_NAVY = '#14385c';
+const SOFT_BG = '#e4ebf3';
+const STAMP_BLUE = '#163c8c';
+const INK = '#0b1928';
 
 function formatDisplayDate(value: string) {
-  if (!value) return '—';
+  if (!value) return '2026/12/12';
   const parts = value.split('-');
   if (parts.length !== 3) return value;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return `${parts[0]}/${parts[1]}/${parts[2]}`;
 }
 
 function normalizeNumber(value: string) {
   return String(value || '')
-    .replace(/[٠-٩]/g, (digit) =>
-      String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))
-    )
-    .replace(/[۰-۹]/g, (digit) =>
-      String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit))
-    )
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
     .replace(/[^0-9.]/g, '');
 }
 
-function num(value: string) {
-  const cleaned = normalizeNumber(value);
-  const amount = Number(cleaned);
-  return Number.isFinite(amount) ? amount : 0;
-}
-
-function quantity(value: string) {
-  const amount = Math.max(0, Math.floor(num(value) || 0));
-  return amount || 1;
-}
-
-function moneyNumber(value: number) {
-  return `${new Intl.NumberFormat('en-US', {
-    maximumFractionDigits: 2,
-  }).format(value)} ر.س`;
-}
-
-function money(value: string) {
+function moneySaudi(value: string) {
   const cleaned = normalizeNumber(value);
   if (!cleaned) return '—';
-  return moneyNumber(Number(cleaned));
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return value;
+  return `${new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: 2,
+  }).format(num)} ريال سعودي`;
 }
 
-function Rule({
-  style,
-  color = LINE,
-}: {
-  style?: CSSProperties;
-  color?: string;
-}) {
-  return (
-    <div
-      style={{
-        height: 1,
-        background: color,
-        ...style,
-      }}
-    />
-  );
-}
-
-export function QuotationDocumentModern({
-  data,
-}: {
-  data: QuotationForm;
-}) {
+export function QuotationDocumentModern({ data }: { data: QuotationForm }) {
   const visibleItems = data.items.slice(0, 6);
-  const totalQty = visibleItems.reduce(
-    (sum, item) => sum + quantity(item.quantity),
-    0
-  );
-  const monthlyTotal = visibleItems.reduce(
-    (sum, item) =>
-      sum + num(item.monthly) * quantity(item.quantity),
-    0
-  );
-  const dailyTotal = visibleItems.reduce(
-    (sum, item) =>
-      sum + num(item.daily) * quantity(item.quantity),
-    0
-  );
-  const footerRegion =
-    data.region?.trim() || 'خميس مشيط • أبها';
+  const hasMonthly = visibleItems.some((item) => Boolean(normalizeNumber(item.monthly)));
+  const hasDaily = visibleItems.some((item) => Boolean(normalizeNumber(item.daily))) || !hasMonthly;
 
-  const compact = visibleItems.length > 4;
-  const rowHeight = compact ? 40 : 48;
-  const rowFont = compact ? 10.5 : 11.5;
+  const resolvedTerms =
+    Array.isArray(data.customTerms) && data.customTerms.length > 0
+      ? data.customTerms.filter((t) => String(t || '').trim().length > 0)
+      : [
+          data.workDays,
+          data.workHours,
+          data.housingDiesel,
+          data.vatNote,
+          data.extraNote,
+        ].filter((t) => String(t || '').trim().length > 0);
 
-  const terms = [
-    data.workDays,
-    data.workHours,
-    data.housingDiesel,
-    data.vatNote,
-  ].filter(Boolean);
+  const stampMode = data.stampMode || 'auto';
+  const companyTitle = data.companyName?.trim() || 'مؤسسة صقر الجنوب';
+  const companySub = data.companyActivity?.trim() || 'لتأجير المعدات والرافعات';
+  const crText = data.crNumber?.trim() || '702529684';
+  const customerName = data.customer?.trim() || 'المحترمين';
+  const recipientLine =
+    customerName === 'المحترمين'
+      ? 'السادة / المحترمين'
+      : `السادة / ${customerName} المحترمين`;
 
   return (
     <div
@@ -138,52 +100,65 @@ export function QuotationDocumentModern({
         boxSizing: 'border-box',
         background: '#ffffff',
         color: INK,
-        fontFamily:
-          'Tajawal, "Noto Kufi Arabic", Arial, sans-serif',
+        fontFamily: 'Tajawal, "Noto Kufi Arabic", Arial, sans-serif',
+        padding: '28px 34px 26px',
+        display: 'flex',
+        flexDirection: 'column',
       }}
     >
-      <div
+      {/* الترويسة العلوية المطابقة للتصميم */}
+      <header
         style={{
-          position: 'absolute',
-          top: 24,
-          left: 30,
-          right: 30,
-          height: 4,
-          borderRadius: 999,
-          background: `linear-gradient(90deg,${GOLD},${NAVY})`,
-        }}
-      />
-
-      <div
-        style={{
-          position: 'absolute',
-          top: 48,
-          left: 34,
-          right: 34,
-          bottom: 62,
+          display: 'grid',
+          gridTemplateColumns: '1.15fr 0.95fr 1fr',
+          alignItems: 'center',
+          gap: 10,
+          paddingBottom: 14,
+          borderBottom: `3px solid ${NAVY}`,
         }}
       >
-        <header
-          style={{
-            height: 142,
-            display: 'grid',
-            gridTemplateColumns: '1.15fr .8fr 1.05fr',
-            alignItems: 'center',
-            gap: 16,
-          }}
-        >
+        {/* يمين: اسم المؤسسة والنشاط */}
+        <div style={{ textAlign: 'right' }}>
           <div
             style={{
-              textAlign: 'right',
-              paddingRight: 8,
+              fontSize: companyTitle.length > 22 ? 23 : 27,
+              fontWeight: 950,
+              color: NAVY_DARK,
+              lineHeight: 1.25,
+            }}
+          >
+            {companyTitle}
+          </div>
+          <div
+            style={{
+              marginTop: 4,
+              fontSize: 17,
+              fontWeight: 800,
+              color: INK,
+            }}
+          >
+            {companySub}
+          </div>
+        </div>
+
+        {/* وسط: كبسولة عرض سعر Quotation */}
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <div
+            style={{
+              border: `2px solid ${NAVY}`,
+              borderRadius: '44px / 34px',
+              padding: '8px 34px 10px',
+              background: 'linear-gradient(180deg, #f3f7fb 0%, #e4ecf5 100%)',
+              textAlign: 'center',
+              boxShadow: '0 2px 6px rgba(13,44,77,0.08)',
             }}
           >
             <div
               style={{
-                fontSize: 46,
-                lineHeight: 1,
+                fontSize: 28,
                 fontWeight: 950,
-                color: NAVY,
+                color: NAVY_DARK,
+                lineHeight: 1.15,
               }}
             >
               عرض سعر
@@ -191,485 +166,423 @@ export function QuotationDocumentModern({
             <div
               dir="ltr"
               style={{
-                marginTop: 8,
-                color: GOLD,
-                fontSize: 14,
-                fontWeight: 850,
-                letterSpacing: 7,
+                marginTop: 2,
+                fontSize: 17,
+                fontWeight: 800,
+                color: NAVY,
+                letterSpacing: 0.4,
               }}
             >
-              QUOTATION
-            </div>
-            <div
-              style={{
-                marginTop: 13,
-                width: 112,
-                height: 3,
-                borderRadius: 99,
-                background: GOLD,
-              }}
-            />
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: 126,
-            }}
-          >
-            <img
-              src="/quotation-crane.png"
-              alt="crane"
-              style={{
-                width: 165,
-                height: 130,
-                objectFit: 'contain',
-                mixBlendMode: 'multiply',
-              }}
-            />
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr',
-              gap: 8,
-              paddingLeft: 4,
-            }}
-          >
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '94px 1fr',
-                alignItems: 'center',
-                minHeight: 41,
-                overflow: 'hidden',
-                borderRadius: 8,
-                border: `1px solid ${LINE}`,
-                background: PALE,
-              }}
-            >
-              <div
-                style={{
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  background: '#e9eef2',
-                  color: NAVY,
-                  fontSize: 11,
-                  fontWeight: 950,
-                }}
-              >
-                رقم العرض
-              </div>
-              <div
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  color: NAVY,
-                  fontSize: 12,
-                  fontWeight: 950,
-                }}
-              >
-                {data.quoteNo || '—'}
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '94px 1fr',
-                alignItems: 'center',
-                minHeight: 41,
-                overflow: 'hidden',
-                borderRadius: 8,
-                border: `1px solid ${LINE}`,
-                background: PALE,
-              }}
-            >
-              <div
-                style={{
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  background: '#e9eef2',
-                  color: NAVY,
-                  fontSize: 11,
-                  fontWeight: 950,
-                }}
-              >
-                التاريخ
-              </div>
-              <div
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  color: NAVY,
-                  fontSize: 12,
-                  fontWeight: 900,
-                }}
-              >
-                {formatDisplayDate(data.date)}
-              </div>
+              Quotation
             </div>
           </div>
-        </header>
+        </div>
 
-        <section
+        {/* يسار: التاريخ ورقم العرض */}
+        <div
           style={{
-            marginTop: 3,
-            border: `1px solid ${LINE}`,
-            borderRadius: 13,
-            overflow: 'hidden',
-            background: '#ffffff',
+            textAlign: 'left',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-end',
+            gap: 6,
+            fontSize: 15.5,
+            fontWeight: 850,
+            color: INK,
           }}
         >
-          <div
-            style={{
-              height: 41,
-              display: 'flex',
-              alignItems: 'center',
-              padding: '0 18px',
-              color: '#ffffff',
-              background: `linear-gradient(90deg,${NAVY_2},${NAVY})`,
-              borderRight: `5px solid ${GOLD}`,
-              fontSize: 16,
-              fontWeight: 950,
-            }}
-          >
-            بيانات الشركة
+          <div>
+            <span>التاريخ : </span>
+            <span dir="ltr">{formatDisplayDate(data.date)}</span>
+            <span> م</span>
           </div>
-          <div
-            style={{
-              padding: '12px 19px 13px',
-              fontSize: 12.5,
-              lineHeight: 1.8,
-              color: INK,
-              fontWeight: 750,
-            }}
-          >
-            <div style={{ fontWeight: 900 }}>
-              السلام عليكم ورحمة الله وبركاته،
-            </div>
-            <div style={{ marginTop: 2 }}>
-              السادة /{' '}
-              <strong style={{ color: NAVY }}>
-                {data.customer || '—'}
-              </strong>{' '}
-              المحترمين
-            </div>
-            <div style={{ marginTop: 2 }}>
-              يسر{' '}
-              <strong style={{ color: NAVY }}>
-                {data.companyName || '—'}
-              </strong>{' '}
-              أن تقدم لكم عرض السعر التالي لتأجير المعدات.
-            </div>
+          <div>
+            <span>رقم العرض : </span>
+            <span dir="ltr">{data.quoteNo || 'Q-2026-145'}</span>
           </div>
-        </section>
+        </div>
+      </header>
 
-        <section style={{ marginTop: 15 }}>
+      {/* مقدمة الخطاب */}
+      <section style={{ marginTop: 18, textAlign: 'right' }}>
+        <div
+          style={{
+            fontSize: 21,
+            fontWeight: 950,
+            color: INK,
+            lineHeight: 1.4,
+          }}
+        >
+          {recipientLine}
+        </div>
+        <div
+          style={{
+            marginTop: 4,
+            fontSize: 17,
+            fontWeight: 850,
+            color: INK,
+          }}
+        >
+          السلام عليكم ورحمة الله وبركاته ..
+        </div>
+        <div
+          style={{
+            marginTop: 10,
+            fontSize: 16.5,
+            fontWeight: 850,
+            color: INK,
+            lineHeight: 1.6,
+          }}
+        >
+          إشارة إلى طلبكم الكريم ، يسرنا تقديم عرض السعر لتأجير معدات الرفع وفق التفاصيل التالية:
+        </div>
+      </section>
+
+      {/* جدول المعدات */}
+      <section style={{ marginTop: 18 }}>
+        <div
+          style={{
+            border: `2px solid ${BORDER_NAVY}`,
+            borderRadius: 12,
+            overflow: 'hidden',
+          }}
+        >
           <table
             style={{
               width: '100%',
               borderCollapse: 'collapse',
               tableLayout: 'fixed',
-              border: `1px solid ${LINE}`,
             }}
           >
             <thead>
               <tr
                 style={{
-                  height: 44,
-                  color: '#ffffff',
-                  background: NAVY,
-                  borderBottom: `3px solid ${GOLD}`,
+                  height: 48,
+                  background: SOFT_BG,
+                  color: INK,
                 }}
               >
-                {[
-                  ['م', 38],
-                  ['المعدات', 110],
-                  ['الوصف', 175],
-                  ['العدد', 64],
-                  ['الإيجار الشهري', 150],
-                  ['الإيجار اليومي', 145],
-                ].map(([label, width], index) => (
-                  <th
-                    key={String(label)}
-                    style={{
-                      width,
-                      fontSize: 10.5,
-                      fontWeight: 950,
-                      borderLeft:
-                        index < 5
-                          ? '1px solid rgba(255,255,255,.28)'
-                          : 'none',
-                    }}
-                  >
-                    {label}
-                  </th>
-                ))}
+                <th style={{ ...thStyle, width: 58 }}>م</th>
+                <th style={thStyle}>نوع المعدة</th>
+                {hasDaily && <th style={{ ...thStyle, width: hasMonthly ? 185 : 240 }}>الإيجار اليومي</th>}
+                {hasMonthly && <th style={{ ...thStyle, width: hasDaily ? 185 : 240 }}>الإيجار الشهري</th>}
+                <th style={{ ...thStyle, width: 105, borderLeft: 'none' }}>العدد</th>
               </tr>
             </thead>
             <tbody>
-              {visibleItems.map((item, index) => (
-                <tr
-                  key={item.id}
-                  style={{
-                    height: rowHeight,
-                    background:
-                      index % 2 === 0 ? '#ffffff' : PALE,
-                  }}
-                >
-                  <td style={cellStyle(rowFont, true)}>
-                    {index + 1}
-                  </td>
-                  <td style={cellStyle(rowFont, true)}>
-                    {item.equipment || '—'}
-                  </td>
-                  <td style={cellStyle(rowFont, false)}>
-                    {item.description || '—'}
-                  </td>
-                  <td style={cellStyle(rowFont, true)}>
-                    {item.quantity || '1'}
-                  </td>
-                  <td
-                    dir="ltr"
-                    style={cellStyle(rowFont, true)}
+              {visibleItems.map((item, index) => {
+                const fullEquipment = [item.equipment, item.description]
+                  .map((s) => String(s || '').trim())
+                  .filter(Boolean)
+                  .join(' ');
+
+                return (
+                  <tr
+                    key={item.id}
+                    style={{
+                      height: visibleItems.length > 4 ? 44 : 52,
+                      background: '#ffffff',
+                    }}
                   >
-                    {money(item.monthly)}
-                  </td>
-                  <td
-                    dir="ltr"
-                    style={cellStyle(rowFont, true, true)}
-                  >
-                    {money(item.daily)}
-                  </td>
-                </tr>
-              ))}
+                    <td style={tdStyle}>{index + 1}</td>
+                    <td style={tdStyle}>{fullEquipment || '—'}</td>
+                    {hasDaily && (
+                      <td style={tdStyle}>{moneySaudi(item.daily)}</td>
+                    )}
+                    {hasMonthly && (
+                      <td style={tdStyle}>{moneySaudi(item.monthly)}</td>
+                    )}
+                    <td style={{ ...tdStyle, borderLeft: 'none' }}>
+                      {item.quantity || '1'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-        </section>
+        </div>
+      </section>
 
-        <section
+      {/* شروط التشغيل والخدمات */}
+      <section style={{ marginTop: 22 }}>
+        {/* لسان العنوان الكحلي المائل */}
+        <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+          <div
+            style={{
+              background: NAVY,
+              color: '#ffffff',
+              fontSize: 18.5,
+              fontWeight: 900,
+              padding: '8px 26px 9px 34px',
+              borderTopRightRadius: 12,
+              borderTopLeftRadius: 24,
+              clipPath: 'polygon(6% 0%, 100% 0%, 100% 100%, 0% 100%)',
+            }}
+          >
+            شروط التشغيل والخدمات:
+          </div>
+        </div>
+
+        {/* صندوق الشروط */}
+        <div
           style={{
-            marginTop: 17,
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 16,
-            alignItems: 'stretch',
+            border: `2px solid ${BORDER_NAVY}`,
+            borderRadius: '14px 0 14px 14px',
+            padding: resolvedTerms.length > 7 ? '12px 24px' : '16px 26px',
+            background: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: resolvedTerms.length > 7 ? 7 : 10,
           }}
         >
-          <div
-            style={{
-              minHeight: 184,
-              border: `1px solid ${LINE}`,
-              borderRadius: 12,
-              overflow: 'hidden',
-              background: '#ffffff',
-            }}
-          >
+          {resolvedTerms.map((line, idx) => (
             <div
+              key={`${idx}-${line.slice(0, 12)}`}
               style={{
-                height: 41,
                 display: 'flex',
-                alignItems: 'center',
-                padding: '0 16px',
-                color: '#ffffff',
-                background: NAVY,
-                borderRight: `5px solid ${GOLD}`,
-                fontSize: 15,
-                fontWeight: 950,
+                alignItems: 'flex-start',
+                gap: 12,
+                fontSize: resolvedTerms.length > 7 ? 15 : 16.5,
+                fontWeight: 850,
+                color: INK,
+                lineHeight: 1.5,
               }}
             >
-              ملخص الأسعار
-            </div>
-            <div style={{ padding: '10px 14px' }}>
-              <SummaryRow
-                label="إجمالي عدد المعدات"
-                value={`${totalQty}`}
-              />
-              <SummaryRow
-                label="إجمالي الإيجار الشهري"
-                value={moneyNumber(monthlyTotal)}
-              />
-              <SummaryRow
-                label="إجمالي الإيجار اليومي"
-                value={moneyNumber(dailyTotal)}
-              />
-              <Rule style={{ margin: '8px 0' }} />
-              <div
+              <span
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  color: MUTED,
-                  fontSize: 9.5,
-                  fontWeight: 750,
+                  width: 8,
+                  height: 8,
+                  marginTop: 8,
+                  flexShrink: 0,
+                  background: INK,
+                  display: 'inline-block',
                 }}
-              >
-                <span>الأسعار حسب البيانات أعلاه</span>
-                <span>ر.س</span>
-              </div>
+              />
+              <span>{line}</span>
             </div>
-          </div>
+          ))}
+        </div>
+      </section>
 
-          <div
-            style={{
-              minHeight: 184,
-              border: `1px solid ${LINE}`,
-              borderRadius: 12,
-              overflow: 'hidden',
-              background: '#ffffff',
-            }}
-          >
-            <div
-              style={{
-                height: 41,
-                display: 'flex',
-                alignItems: 'center',
-                padding: '0 16px',
-                color: '#ffffff',
-                background: NAVY,
-                borderRight: `5px solid ${GOLD}`,
-                fontSize: 15,
-                fontWeight: 950,
-              }}
-            >
-              الشروط
-            </div>
-            <div
-              style={{
-                padding: '11px 14px',
-                display: 'grid',
-                gap: 7,
-              }}
-            >
-              {terms.map((text, index) => (
-                <div
-                  key={`${text}-${index}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 8,
-                    color: INK,
-                    fontSize: 10.5,
-                    lineHeight: 1.55,
-                    fontWeight: 750,
-                  }}
-                >
-                  <span
-                    style={{
-                      marginTop: 6,
-                      width: 7,
-                      height: 7,
-                      flex: '0 0 7px',
-                      borderRadius: '50%',
-                      background: GOLD,
-                    }}
-                  />
-                  <span>{text}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {data.extraNote?.trim() ? (
-          <div
-            style={{
-              marginTop: 12,
-              padding: '9px 13px',
-              borderRadius: 9,
-              background: PALE,
-              borderRight: `4px solid ${GOLD}`,
-              color: MUTED,
-              fontSize: 10,
-              lineHeight: 1.55,
-              fontWeight: 750,
-            }}
-          >
-            <span style={{ color: NAVY, fontWeight: 950 }}>
-              ملاحظة:{' '}
-            </span>
-            {data.extraNote}
-          </div>
-        ) : null}
-      </div>
-
-      <footer
+      {/* شريط الخاتمة */}
+      <section
         style={{
-          position: 'absolute',
-          left: 34,
-          right: 34,
-          bottom: 22,
-          height: 32,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          borderTop: `2px solid ${NAVY}`,
-          color: NAVY,
-          fontSize: 10,
+          marginTop: 20,
+          background: SOFT_BG,
+          borderRadius: 10,
+          padding: '12px 20px',
+          textAlign: 'center',
+          fontSize: 18.5,
           fontWeight: 900,
+          color: INK,
         }}
       >
-        <span>{data.companyName || 'مؤسسة صقر الجنوب'}</span>
-        <span>{footerRegion}</span>
+        شاكرين لكم حسن التعاون، ونتطلع إلى التعاون معاكم.
+      </section>
+
+      {/* منطقة الختم والتوقيع */}
+      <footer
+        style={{
+          marginTop: 'auto',
+          paddingTop: 18,
+          paddingBottom: 8,
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          alignItems: 'flex-end',
+          gap: 30,
+        }}
+      >
+        {/* الختم */}
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 10 }}>
+          <span style={{ fontSize: 18, fontWeight: 950, color: INK, whiteSpace: 'nowrap' }}>
+            الختم :
+          </span>
+          <div
+            style={{
+              flex: 1,
+              borderBottom: `2px solid ${INK}`,
+              height: 4,
+              marginBottom: 4,
+              position: 'relative',
+            }}
+          >
+            {stampMode === 'image' && data.stampImage ? (
+              <img
+                src={data.stampImage}
+                alt="الختم"
+                style={{
+                  position: 'absolute',
+                  bottom: 6,
+                  right: 18,
+                  width: 175,
+                  height: 98,
+                  objectFit: 'contain',
+                  transform: 'rotate(-4deg)',
+                }}
+              />
+            ) : null}
+
+            {stampMode === 'auto' ? (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 4,
+                  right: 12,
+                  transform: 'rotate(-4deg)',
+                  pointerEvents: 'none',
+                }}
+              >
+                <OfficialOvalStamp
+                  companyName={companyTitle}
+                  activity={companySub}
+                  crNumber={crText}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {/* التوقيع */}
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
+          <span style={{ fontSize: 18, fontWeight: 950, color: INK, whiteSpace: 'nowrap' }}>
+            التوقيع :
+          </span>
+          <div
+            style={{
+              flex: 1,
+              borderBottom: `2px solid ${INK}`,
+              height: 4,
+              marginBottom: 4,
+            }}
+          />
+        </div>
       </footer>
     </div>
   );
 }
 
-function cellStyle(
-  fontSize: number,
-  centered = false,
-  last = false
-): CSSProperties {
-  return {
-    padding: '5px 7px',
-    textAlign: centered ? 'center' : 'right',
-    verticalAlign: 'middle',
-    color: INK,
-    borderTop: `1px solid ${LINE}`,
-    borderLeft: last ? 'none' : `1px solid ${LINE}`,
-    fontSize,
-    fontWeight: centered ? 900 : 750,
-    lineHeight: 1.35,
-  };
-}
-
-function SummaryRow({
-  label,
-  value,
+function OfficialOvalStamp({
+  companyName,
+  activity,
+  crNumber,
 }: {
-  label: string;
-  value: string;
+  companyName: string;
+  activity: string;
+  crNumber: string;
 }) {
   return (
-    <div
-      style={{
-        minHeight: 31,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10,
-        borderBottom: `1px solid ${LINE}`,
-        color: INK,
-        fontSize: 10.5,
-        fontWeight: 850,
-      }}
+    <svg
+      width="206"
+      height="112"
+      viewBox="0 0 220 120"
+      style={{ overflow: 'visible' }}
     >
-      <span>{label}</span>
-      <strong
-        dir="ltr"
-        style={{ color: NAVY, fontSize: 11.5 }}
+      <defs>
+        <path
+          id="stampTopArc"
+          d="M 24,66 A 86,44 0 0,1 196,66"
+          fill="none"
+        />
+      </defs>
+
+      {/* الإطار البيضاوي الخارجي والداخلي */}
+      <ellipse
+        cx="110"
+        cy="60"
+        rx="103"
+        ry="53"
+        fill="rgba(255,255,255,0.65)"
+        stroke={STAMP_BLUE}
+        strokeWidth="3.2"
+      />
+      <ellipse
+        cx="110"
+        cy="60"
+        rx="96"
+        ry="46"
+        fill="none"
+        stroke={STAMP_BLUE}
+        strokeWidth="1.4"
+      />
+
+      {/* اسم المؤسسة المقوس في الأعلى */}
+      <text
+        fill={STAMP_BLUE}
+        fontSize={companyName.length > 20 ? '14.5' : '16.5'}
+        fontWeight="900"
+        fontFamily="Tajawal, Arial, sans-serif"
       >
-        {value}
-      </strong>
-    </div>
+        <textPath href="#stampTopArc" startOffset="50%" textAnchor="middle">
+          {companyName}
+        </textPath>
+      </text>
+
+      {/* النجمتان الجانبيتان */}
+      <text
+        x="26"
+        y="67"
+        fill={STAMP_BLUE}
+        fontSize="14"
+        textAnchor="middle"
+      >
+        ★
+      </text>
+      <text
+        x="194"
+        y="67"
+        fill={STAMP_BLUE}
+        fontSize="14"
+        textAnchor="middle"
+      >
+        ★
+      </text>
+
+      {/* النشاط في المنتصف */}
+      <text
+        x="110"
+        y="65"
+        fill={STAMP_BLUE}
+        fontSize={activity.length > 26 ? '11.5' : '13'}
+        fontWeight="800"
+        textAnchor="middle"
+        fontFamily="Tajawal, Arial, sans-serif"
+      >
+        {activity}
+      </text>
+
+      {/* رقم السجل التجاري في الأسفل */}
+      <text
+        x="110"
+        y="89"
+        fill={STAMP_BLUE}
+        fontSize="13.5"
+        fontWeight="800"
+        textAnchor="middle"
+        fontFamily="Tajawal, Arial, sans-serif"
+      >
+        {`س.ت : ${crNumber}`}
+      </text>
+    </svg>
   );
 }
+
+const thStyle: CSSProperties = {
+  fontSize: 18,
+  fontWeight: 950,
+  color: INK,
+  textAlign: 'center',
+  borderBottom: `2px solid ${BORDER_NAVY}`,
+  borderLeft: `2px solid ${BORDER_NAVY}`,
+  padding: '6px 8px',
+};
+
+const tdStyle: CSSProperties = {
+  fontSize: 18,
+  fontWeight: 900,
+  color: INK,
+  textAlign: 'center',
+  borderTop: `1.5px solid ${BORDER_NAVY}`,
+  borderLeft: `2px solid ${BORDER_NAVY}`,
+  padding: '8px 10px',
+  lineHeight: 1.35,
+};
