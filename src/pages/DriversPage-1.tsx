@@ -62,6 +62,18 @@ function normalizeContactNumber(input: string) {
   return number.startsWith('00') ? `+${number.slice(2)}` : number;
 }
 
+function formatWhatsAppPhone(input: string) {
+  let digits = String(input || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('05') && digits.length === 10) {
+    digits = '966' + digits.slice(1);
+  } else if (digits.startsWith('5') && digits.length === 9) {
+    digits = '966' + digits;
+  }
+  return digits;
+}
+
 const EXPENSE_STORAGE_KEY = 'crane_accounting_driver_equipment_expenses_v1';
 
 type DriverSettlement = {
@@ -149,6 +161,7 @@ export function DriversPage() {
   const [period, setPeriod] = useState(currentPeriod());
   const [statementMonth, setStatementMonth] = useState(currentPeriod());
   const [statementAllMovements, setStatementAllMovements] = useState(false);
+  const [previewDriver, setPreviewDriver] = useState<Driver | null>(null);
   const [showAddDriver, setShowAddDriver] = useState(false);
   const [editingDriver, setEditingDriver] = useState<number | null>(null);
   const [openDriverId, setOpenDriverId] = useState<number | null>(null);
@@ -1331,12 +1344,17 @@ export function DriversPage() {
 
   async function shareDriverOnWhatsApp(driver: Driver) {
     const text = encodeURIComponent(getDriverSummaryText(driver));
+    const waPhone = formatWhatsAppPhone(driver.phone);
+    if (!waPhone) {
+      alert('رقم جوال السائق غير مسجل أو غير مكتمل. أضف رقم الجوال من «بيانات السائق» أولاً.');
+      return;
+    }
     try {
       if (Capacitor.isNativePlatform()) {
-        window.location.href = `whatsapp://send?text=${text}`;
+        window.location.href = `whatsapp://send?phone=${waPhone}&text=${text}`;
         return;
       }
-      window.open(`https://wa.me/?text=${text}`, '_blank');
+      window.open(`https://wa.me/${waPhone}?text=${text}`, '_blank');
     } catch {
       try {
         await Share.share({
@@ -1514,7 +1532,11 @@ export function DriversPage() {
               [
                 ['السائقون', String(drivers.length), '#f6d48c'],
                 ['إجمالي السلف', moneyText(totals.withdrawals), '#ffbd78'],
-                ['المستحق الحالي', moneyText(totals.remaining), '#83ebbd'],
+                [
+                  'المستحق الحالي',
+                  moneyText(totals.remaining),
+                  totals.remaining < 0 ? '#fda4af' : '#83ebbd',
+                ],
               ] as const
             ).map(([label, value, color]) => (
               <div
@@ -1823,6 +1845,15 @@ export function DriversPage() {
             const paid = getSettledPayments(driver);
             const deductions = getAbsenceDeductions(driver);
             const remaining = getRemaining(driver);
+            const isOverdrawn = remaining < 0;
+            const grossPay =
+              safeMoney(driver.salary) + safeMoney(driver.extraAmount);
+            const spentRatio =
+              grossPay > 0
+                ? Math.min(100, Math.round((total / grossPay) * 100))
+                : total > 0
+                  ? 100
+                  : 0;
             const movements = getDriverExpenseRecords(driver);
             const isEditing = editingDriver === driver.id;
             const isOpen = openDriverId === driver.id;
@@ -1836,7 +1867,11 @@ export function DriversPage() {
             return (
               <article
                 key={driver.id}
-                style={{ ...panel, padding: 13, borderColor: '#476080' }}
+                style={{
+                  ...panel,
+                  padding: 13,
+                  borderColor: isOverdrawn ? '#b91c1c' : '#476080',
+                }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
                   <label
@@ -1952,11 +1987,16 @@ export function DriversPage() {
                   </label>
                 </div>
 
+                {/* بطاقة صافي المستحق مع تنبيه السحب الزائد */}
                 <div
                   style={{
-                    border: '1px solid #3d785e',
+                    border: isOverdrawn
+                      ? '1.5px solid #ef4444'
+                      : '1px solid #3d785e',
                     borderRadius: 15,
-                    background: 'linear-gradient(125deg,#123a32,#09291f)',
+                    background: isOverdrawn
+                      ? 'linear-gradient(125deg,#450a0a,#260707)'
+                      : 'linear-gradient(125deg,#123a32,#09291f)',
                     padding: '13px 15px',
                     marginTop: 13,
                     display: 'flex',
@@ -1966,14 +2006,22 @@ export function DriversPage() {
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 11, color: '#a3d4bf' }}>
-                      صافي المستحق الحالي
+                    <div
+                      style={{
+                        fontSize: 11,
+                        color: isOverdrawn ? '#fca5a5' : '#a3d4bf',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {isOverdrawn
+                        ? '⚠️ تنبيه: السحوبات تجاوزت المستحقات (مديونية على السائق)'
+                        : 'صافي المستحق الحالي'}
                     </div>
                     <div
                       style={{
                         fontSize: 23,
                         fontWeight: 950,
-                        color: '#94f0bd',
+                        color: isOverdrawn ? '#fca5a5' : '#94f0bd',
                         marginTop: 5,
                         overflowWrap: 'anywhere',
                       }}
@@ -1981,7 +2029,9 @@ export function DriversPage() {
                       {moneyText(remaining)}
                     </div>
                   </div>
-                  <span style={{ fontSize: 23 }}>💚</span>
+                  <span style={{ fontSize: 23 }}>
+                    {isOverdrawn ? '🚨' : '💚'}
+                  </span>
                 </div>
 
                 <div
@@ -2011,9 +2061,7 @@ export function DriversPage() {
                         marginTop: 6,
                       }}
                     >
-                      {moneyText(
-                        safeMoney(driver.salary) + safeMoney(driver.extraAmount)
-                      )}
+                      {moneyText(grossPay)}
                     </strong>
                   </div>
                   <div
@@ -2037,6 +2085,49 @@ export function DriversPage() {
                     >
                       {moneyText(total)}
                     </strong>
+                  </div>
+                </div>
+
+                {/* مؤشر نسبة السحب من الراتب */}
+                <div style={{ marginTop: 10 }}>
+                  <div
+                    style={{
+                      height: 7,
+                      borderRadius: 999,
+                      background: '#081728',
+                      overflow: 'hidden',
+                      border: '1px solid #263f59',
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${spentRatio}%`,
+                        background: isOverdrawn
+                          ? '#ef4444'
+                          : spentRatio >= 80
+                            ? '#f59e0b'
+                            : '#e5bd6b',
+                        transition: 'width 0.3s ease',
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 11,
+                      color: isOverdrawn ? '#fca5a5' : '#9fb4ca',
+                      marginTop: 5,
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>نسبة السحوبات: {spentRatio}%</span>
+                    <span>
+                      {isOverdrawn
+                        ? `تجاوز بمقدار ${moneyText(Math.abs(remaining))}`
+                        : `المتبقي: ${Math.max(0, 100 - spentRatio)}%`}
+                    </span>
                   </div>
                 </div>
 
@@ -2270,6 +2361,19 @@ export function DriversPage() {
                     >
                       <button
                         type="button"
+                        style={{
+                          ...button,
+                          gridColumn: '1 / -1',
+                          background: '#1e3a5f',
+                          borderColor: '#e5bd6b',
+                          color: '#f6d791',
+                        }}
+                        onClick={() => setPreviewDriver(driver)}
+                      >
+                        👁 معاينة الكشف قبل الحفظ والإرسال
+                      </button>
+                      <button
+                        type="button"
                         style={{ ...button, background: '#16466d' }}
                         onClick={() => openDriverStatement(driver)}
                       >
@@ -2293,7 +2397,7 @@ export function DriversPage() {
                         }}
                         onClick={() => shareDriverOnWhatsApp(driver)}
                       >
-                        🟢 إرسال الملخص عبر واتساب
+                        🟢 إرسال مباشرة لرقم السائق ({driver.phone || 'غير مسجل'})
                       </button>
                     </div>
                   </section>
@@ -2483,6 +2587,121 @@ export function DriversPage() {
           معين حتى لا تتغير حساباتك.
         </p>
       </div>
+
+      {/* نافذة معاينة كشف السائق قبل الحفظ أو الإرسال */}
+      {previewDriver && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="معاينة كشف حساب السائق"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10020,
+            background: 'rgba(2,8,18,0.92)',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <div
+            style={{
+              padding: '12px 14px',
+              background: '#0d2b49',
+              borderBottom: '2px solid #c99b38',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexShrink: 0,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: '#f5d076' }}>
+                👁 معاينة كشف: {previewDriver.name}
+              </div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
+                راجع الأرقام والتفاصيل ثم اختر الحفظ أو الإرسال
+              </div>
+            </div>
+            <button
+              type="button"
+              style={{
+                ...button,
+                minHeight: 38,
+                padding: '6px 14px',
+                background: '#1e293b',
+              }}
+              onClick={() => setPreviewDriver(null)}
+            >
+              ✕ إغلاق
+            </button>
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              overflow: 'auto',
+              padding: '16px 8px',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'flex-start',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: 794,
+                overflowX: 'auto',
+                borderRadius: 12,
+                boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+              }}
+              dangerouslySetInnerHTML={{
+                __html: buildStatementMarkup(previewDriver),
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              padding: '10px 14px calc(env(safe-area-inset-bottom,0px) + 12px)',
+              background: '#08182b',
+              borderTop: '1px solid #284664',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3,minmax(0,1fr))',
+              gap: 8,
+              flexShrink: 0,
+            }}
+          >
+            <button
+              type="button"
+              style={{ ...button, background: '#16466d', fontSize: 12 }}
+              onClick={() => openDriverStatement(previewDriver)}
+            >
+              ⬇ حفظ PDF
+            </button>
+            <button
+              type="button"
+              style={{ ...button, background: '#173c38', fontSize: 12 }}
+              onClick={() => shareDriver(previewDriver)}
+            >
+              ↗ مشاركة PDF
+            </button>
+            <button
+              type="button"
+              style={{
+                ...button,
+                background: '#123d2d',
+                color: '#91f1b9',
+                borderColor: '#388e5e',
+                fontSize: 12,
+              }}
+              onClick={() => shareDriverOnWhatsApp(previewDriver)}
+            >
+              🟢 واتساب السائق
+            </button>
+          </div>
+        </div>
+      )}
 
       {settlingId !== null &&
         (() => {
