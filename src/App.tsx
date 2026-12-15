@@ -31,6 +31,7 @@ import { DriverEquipmentExpensesPage } from '@/pages/DriverEquipmentExpensesPage
 import { ExpensesPage } from '@/pages/ExpensesPage';
 import { CalculatorPage } from '@/pages/CalculatorPage';
 import { DriversPage } from '@/pages/DriversPage-1';
+import { ContractsPage } from '@/pages/ContractsPage';
 import { OperatorQualificationPage } from '@/pages/OperatorQualificationPage';
 import { QuotationPage } from '@/pages/QuotationPage';
 import { QuotationProPage } from '@/pages/QuotationProPage';
@@ -226,6 +227,7 @@ function App() {
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
         <Route path="/monthly" element={<MonthlyDetailPage />} />
         <Route path="/monthly/:id" element={<MonthlyDetailPage />} />
+        <Route path="/contracts" element={<ContractsPage />} />
         <Route path="/partners" element={<PartnersPage />} />
         <Route path="/financial-withdrawals" element={<FinancialWithdrawalsPage />} />
         <Route path="/receivables" element={<ReceivablesPage />} />
