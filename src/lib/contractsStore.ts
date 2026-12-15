@@ -1,4 +1,4 @@
-export type BillingMode = 'fixed' | 'prorated'; // fixed = ثابت شهرياً | prorated = حسب أيام التشغيل الفعلية
+export type BillingMode = 'fixed' | 'prorated';
 export type ContractStatus = 'active' | 'paused' | 'completed' | 'archived';
 export type DayStatus = 'worked' | 'stopped';
 
@@ -11,8 +11,8 @@ export interface DayLogEntry {
 export interface ContractPayment {
   id: string;
   contractId: string;
-  period: string; // YYYY-MM
-  date: string; // YYYY-MM-DD
+  period: string;
+  date: string;
   amount: number;
   method: 'cash' | 'transfer';
   reference?: string;
@@ -23,8 +23,8 @@ export interface ContractPayment {
 export interface ContractExpense {
   id: string;
   contractId: string;
-  period: string; // YYYY-MM
-  date: string; // YYYY-MM-DD
+  period: string;
+  date: string;
   kind: 'crane_expense' | 'driver_withdrawal';
   title: string;
   amount: number;
@@ -40,18 +40,16 @@ export interface RentalContract {
   equipmentName: string;
   equipmentType: string;
   capacity: string;
-  plateNumber: string;
   driverId?: string;
   driverName?: string;
   projectName: string;
   workLocation: string;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
+  startDate: string;
+  endDate: string;
   monthlyRent: number;
   billingMode: BillingMode;
   status: ContractStatus;
   notes?: string;
-  // سجل مستقل لكل شهر: { "2026-12": { "2026-12-01": { status: "worked" }, ... } }
   monthlyLogs: Record<string, Record<string, DayLogEntry>>;
   payments: ContractPayment[];
   expenses: ContractExpense[];
@@ -60,6 +58,112 @@ export interface RentalContract {
 }
 
 export const CONTRACTS_STORAGE_KEY = 'bakr_pro_rental_contracts_v1';
+const DB_NAME = 'bakr_pro_contracts_db_v1';
+const STORE_NAME = 'contracts';
+
+function openContractsDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE_NAME)) {
+        req.result.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function loadContracts(): RentalContract[] {
+  try {
+    const raw = localStorage.getItem(CONTRACTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loadContractsAsync(): Promise<RentalContract[]> {
+  try {
+    const db = await openContractsDB();
+    try {
+      const fromIdb = await new Promise<RentalContract[] | undefined>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(CONTRACTS_STORAGE_KEY);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      if (Array.isArray(fromIdb) && fromIdb.length > 0) {
+        try {
+          localStorage.setItem(CONTRACTS_STORAGE_KEY, JSON.stringify(fromIdb));
+        } catch {
+          // تجاهل امتلاء localStorage
+        }
+        return fromIdb;
+      }
+    } finally {
+      db.close();
+    }
+  } catch (e) {
+    console.warn('IndexedDB read fallback:', e);
+  }
+
+  const local = loadContracts();
+  if (local.length > 0) {
+    void persistToIdb(local);
+  }
+  return local;
+}
+
+async function persistToIdb(contracts: RentalContract[]): Promise<void> {
+  const db = await openContractsDB();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('فشل حفظ العقود'));
+      tx.objectStore(STORE_NAME).put(contracts, CONTRACTS_STORAGE_KEY);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveContractsAsync(contracts: RentalContract[]): Promise<boolean> {
+  let savedIdb = false;
+  let savedLocal = false;
+
+  try {
+    await persistToIdb(contracts);
+    savedIdb = true;
+  } catch (e) {
+    console.error('Failed to save contracts in IndexedDB:', e);
+  }
+
+  try {
+    localStorage.setItem(CONTRACTS_STORAGE_KEY, JSON.stringify(contracts));
+    savedLocal = true;
+  } catch (e) {
+    console.warn('localStorage full or unavailable for contracts:', e);
+  }
+
+  window.dispatchEvent(new Event('bakr-contracts-updated'));
+  return savedIdb || savedLocal;
+}
+
+export function saveContracts(contracts: RentalContract[]): boolean {
+  void saveContractsAsync(contracts);
+  try {
+    localStorage.setItem(CONTRACTS_STORAGE_KEY, JSON.stringify(contracts));
+  } catch {
+    // IndexedDB يتكفل بالحفظ
+  }
+  window.dispatchEvent(new Event('bakr-contracts-updated'));
+  return true;
+}
 
 const ARABIC_DAYS = [
   'الأحد',
@@ -86,28 +190,6 @@ const ARABIC_MONTHS = [
   'ديسمبر',
 ];
 
-export function loadContracts(): RentalContract[] {
-  try {
-    const raw = localStorage.getItem(CONTRACTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveContracts(contracts: RentalContract[]): boolean {
-  try {
-    localStorage.setItem(CONTRACTS_STORAGE_KEY, JSON.stringify(contracts));
-    window.dispatchEvent(new Event('bakr-contracts-updated'));
-    return true;
-  } catch (e) {
-    console.error('Failed to save contracts:', e);
-    return false;
-  }
-}
-
 export function getCurrentPeriod(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -131,21 +213,17 @@ export function getDaysInMonthCount(period: string): number {
 }
 
 export interface CalendarDayItem {
-  dateStr: string; // YYYY-MM-DD
+  dateStr: string;
   dayNumber: number;
-  dayName: string; // السبت، الأحد...
-  monthName: string; // ديسمبر...
-  fullArabicLabel: string; // السبت 1 ديسمبر
-  inContractRange: boolean; // هل يقع بين بداية العقد ونهايته؟
+  dayName: string;
+  monthName: string;
+  fullArabicLabel: string;
+  inContractRange: boolean;
   status: DayStatus;
   reason?: string;
   note?: string;
 }
 
-/**
- * يولد جميع أيام الشهر بالتاريخ الحقيقي واسم اليوم بالعربية،
- * ويضبط الحالة الافتراضية «اشتغل» للأيام الواقعة ضمن نطاق العقد فقط.
- */
 export function buildMonthCalendar(
   contract: RentalContract,
   period: string
@@ -214,10 +292,8 @@ export function calculateMonthSummary(
 
   if (activeRangeDays > 0) {
     if (contract.billingMode === 'fixed') {
-      // إيجار شهري ثابت لا يتأثر بأيام التوقف
       dueAmount = monthlyRent;
     } else {
-      // إيجار يحسب حسب أيام التشغيل الفعلية من إجمالي أيام الشهر
       const dailyRate = monthlyRent / daysInMonth;
       dueAmount = Math.round(dailyRate * workedDays * 100) / 100;
     }
@@ -256,9 +332,6 @@ export function calculateMonthSummary(
   };
 }
 
-/**
- * يستخرج قائمة الأشهر الممتدة من بداية العقد وحتى نهايته (أو الشهر الحالي أيهما أبعد)
- */
 export function getContractPeriods(contract: RentalContract): string[] {
   const start = contract.startDate?.slice(0, 7) || getCurrentPeriod();
   const current = getCurrentPeriod();
@@ -308,16 +381,115 @@ export function calculateMultiMonthSummary(contract: RentalContract) {
   );
 }
 
-/**
- * قراءة آمنة للمعدات والعملاء المسجلين في التطبيق الأصلي دون تعديلها
- */
-export function readRegisteredEquipments(): Array<{
+export interface RegisteredEquipmentItem {
   id: string;
   name: string;
   type: string;
   capacity: string;
-  plateNumber: string;
-}> {
+}
+
+function mapEquipmentList(arr: unknown[]): RegisteredEquipmentItem[] {
+  return arr
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => {
+      const rawName = String(
+        item.name || item.equipmentName || item.title || item.model || ''
+      ).trim();
+      const rawType = String(
+        item.type || item.category || item.equipmentType || 'كرين'
+      ).trim();
+      const rawCap = String(
+        item.capacity || item.tonnage || item.load || item.weight || ''
+      ).trim();
+      return {
+        id: String(item.id ?? `eq-${idx + 1}`),
+        name: rawName || `معدة ${idx + 1}`,
+        type: rawType || 'كرين',
+        capacity: rawCap,
+      };
+    })
+    .filter((eq) => eq.name);
+}
+
+/**
+ * يقرأ المعدات والكرينات المسجلة من localStorage و IndexedDB في التطبيق الأصلي تلقائياً
+ */
+export async function readAllRegisteredEquipments(): Promise<RegisteredEquipmentItem[]> {
+  const found: RegisteredEquipmentItem[] = [];
+  const seenNames = new Set<string>();
+
+  const pushItems = (list: RegisteredEquipmentItem[]) => {
+    for (const item of list) {
+      const key = item.name.toLowerCase();
+      if (!seenNames.has(key)) {
+        seenNames.add(key);
+        found.push(item);
+      }
+    }
+  };
+
+  // 1) فحص جميع مفاتيح localStorage المحتملة للمعدات
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || '';
+      if (/equip|crane|machin|fleet/i.test(k) && !/expense|contract|driver/i.test(k)) {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          pushItems(mapEquipmentList(parsed));
+        } else if (parsed && Array.isArray(parsed.rows)) {
+          pushItems(mapEquipmentList(parsed.rows));
+        }
+      }
+    }
+  } catch {
+    // تجاهل
+  }
+
+  // 2) فحص قواعد بيانات IndexedDB الخاصة بالتطبيق
+  const idbCandidates = [
+    'bakr_pro_equipments_db',
+    'bakr_equipment_db_v1',
+    'crane_accounting_db',
+    'bakr_pro_db',
+  ];
+  for (const dbName of idbCandidates) {
+    try {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(dbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const storeNames = Array.from(db.objectStoreNames);
+      for (const sName of storeNames) {
+        if (/equip|crane|asset/i.test(sName)) {
+          const allVals = await new Promise<unknown[]>((resolve) => {
+            try {
+              const tx = db.transaction(sName, 'readonly');
+              const req = tx.objectStore(sName).getAll();
+              req.onsuccess = () => resolve(req.result || []);
+              req.onerror = () => resolve([]);
+            } catch {
+              resolve([]);
+            }
+          });
+          for (const entry of allVals) {
+            if (Array.isArray(entry)) pushItems(mapEquipmentList(entry));
+            else if (entry && typeof entry === 'object') pushItems(mapEquipmentList([entry]));
+          }
+        }
+      }
+      db.close();
+    } catch {
+      // تجاهل
+    }
+  }
+
+  return found;
+}
+
+export function readRegisteredEquipments(): RegisteredEquipmentItem[] {
   const candidateKeys = [
     'bakr_pro_equipments_v1',
     'crane_accounting_equipments_v1',
@@ -330,16 +502,10 @@ export function readRegisteredEquipments(): Array<{
       if (!raw) continue;
       const arr = JSON.parse(raw);
       if (Array.isArray(arr) && arr.length > 0) {
-        return arr.map((item, idx) => ({
-          id: String(item.id ?? idx + 1),
-          name: String(item.name || item.equipmentName || item.title || `معدة ${idx + 1}`),
-          type: String(item.type || item.category || 'كرين'),
-          capacity: String(item.capacity || item.tonnage || ''),
-          plateNumber: String(item.plateNumber || item.plate || item.code || ''),
-        }));
+        return mapEquipmentList(arr);
       }
     } catch {
-      // تجاهل المفتاح غير المتوافق
+      // تجاهل
     }
   }
   return [];
