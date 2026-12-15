@@ -3,8 +3,9 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BakrBottomNav } from '@/components/layout/BakrBottomNav';
+import { readActiveDrivers } from '@/lib/driverStore';
 import {
   BillingMode,
   buildMonthCalendar,
@@ -24,6 +25,22 @@ import {
   saveContractsAsync,
   shiftPeriod,
 } from '@/lib/contractsStore';
+
+type PhoneContact = {
+  displayName?: string;
+  givenName?: string;
+  familyName?: string;
+  phoneNumbers?: Array<{ value?: string }>;
+};
+
+const PhoneContactPicker = registerPlugin<{
+  pickContacts(options: { property: 'phoneNumber'; multiple: false }): Promise<{ contacts?: PhoneContact[] }>;
+}>('CapacitorContacts');
+
+function normalizeContactNumber(input: string) {
+  const num = String(input || '').trim().replace(/[^\d+]/g, '');
+  return num.startsWith('00') ? `+${num.slice(2)}` : num;
+}
 
 function formatMoney(n: number) {
   return `${Number(n || 0).toLocaleString('en-US', {
@@ -99,7 +116,8 @@ export function ContractsPage() {
   const [equipmentName, setEquipmentName] = useState('');
   const [equipmentType, setEquipmentType] = useState('');
   const [capacity, setCapacity] = useState('');
-  const [plateNumber, setPlateNumber] = useState('');
+  const [driverId, setDriverId] = useState('');
+  const [driverName, setDriverName] = useState('');
   const [projectName, setProjectName] = useState('');
   const [workLocation, setWorkLocation] = useState('');
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -137,9 +155,19 @@ export function ContractsPage() {
   const [expNotes, setExpNotes] = useState('');
 
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [pickingContact, setPickingContact] = useState(false);
 
   const registeredEquipments = useMemo(() => readRegisteredEquipments(), []);
   const registeredClients = useMemo(() => readRegisteredClients(), []);
+  const [driversList, setDriversList] = useState<
+    Array<{ id: string | number; name: string; equipment?: string }>
+  >([]);
+
+  useEffect(() => {
+    void readActiveDrivers<{ id: string | number; name: string; equipment?: string }>()
+      .then((rows) => setDriversList(rows))
+      .catch(() => setDriversList([]));
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -173,6 +201,60 @@ export function ContractsPage() {
       });
       return next;
     });
+  }
+
+  async function handlePickCompanyContact() {
+    if (pickingContact) return;
+    setPickingContact(true);
+    try {
+      let cName = '';
+      let cPhone = '';
+      if (Capacitor.isNativePlatform()) {
+        if (!Capacitor.isPluginAvailable('CapacitorContacts')) {
+          alert('ميزة جهات الاتصال غير مفعّلة في نسخة التطبيق الحالية.');
+          return;
+        }
+        const res = await PhoneContactPicker.pickContacts({
+          property: 'phoneNumber',
+          multiple: false,
+        });
+        const picked = res.contacts?.[0];
+        if (!picked) return;
+        cName =
+          picked.displayName ||
+          [picked.givenName, picked.familyName].filter(Boolean).join(' ');
+        cPhone = picked.phoneNumbers?.[0]?.value || '';
+      } else {
+        const nav = navigator as Navigator & {
+          contacts?: {
+            select(
+              fields: string[],
+              opts: { multiple: false }
+            ): Promise<Array<{ name?: string[]; tel?: string[] }>>;
+          };
+        };
+        if (!nav.contacts?.select) {
+          alert('اختيار جهات الاتصال متاح على تطبيق الأندرويد.');
+          return;
+        }
+        const selected = await nav.contacts.select(['name', 'tel'], {
+          multiple: false,
+        });
+        if (!selected.length) return;
+        cName = selected[0]?.name?.[0] || '';
+        cPhone = selected[0]?.tel?.[0] || '';
+      }
+      const cleanPhone = normalizeContactNumber(cPhone);
+      if (cleanPhone) setCompanyPhone(cleanPhone);
+      if (cName.trim()) setCompanyName(cName.trim());
+    } catch (err) {
+      const msg = String((err as Error)?.message || err).toLowerCase();
+      if (!/cancel|dismiss|aborted/.test(msg)) {
+        alert('تعذر فتح جهات الاتصال.');
+      }
+    } finally {
+      setPickingContact(false);
+    }
   }
 
   const filteredContracts = useMemo(
@@ -210,11 +292,13 @@ export function ContractsPage() {
     setEditingContractId(null);
     setCompanyName('');
     setCompanyPhone('');
-    setEquipmentId('');
-    setEquipmentName('');
-    setEquipmentType('كرين');
-    setCapacity('');
-    setPlateNumber('');
+    const firstEq = registeredEquipments[0];
+    setEquipmentId(firstEq?.id || '');
+    setEquipmentName(firstEq?.name || '');
+    setEquipmentType(firstEq?.type || 'كرين');
+    setCapacity(firstEq?.capacity || '');
+    setDriverId('');
+    setDriverName('');
     setProjectName('');
     setWorkLocation('');
     setStartDate(new Date().toISOString().slice(0, 10));
@@ -234,7 +318,8 @@ export function ContractsPage() {
     setEquipmentName(c.equipmentName);
     setEquipmentType(c.equipmentType);
     setCapacity(c.capacity);
-    setPlateNumber(c.plateNumber);
+    setDriverId(c.driverId || '');
+    setDriverName(c.driverName || '');
     setProjectName(c.projectName);
     setWorkLocation(c.workLocation);
     setStartDate(c.startDate);
@@ -253,18 +338,21 @@ export function ContractsPage() {
       setEquipmentName(found.name);
       setEquipmentType(found.type || 'كرين');
       setCapacity(found.capacity || '');
-      setPlateNumber(found.plateNumber || '');
+    } else if (!id) {
+      setEquipmentName('');
+      setEquipmentType('كرين');
+      setCapacity('');
     }
   }
 
   function handleSaveContract(e: React.FormEvent) {
     e.preventDefault();
     if (!companyName.trim()) {
-      alert('يرجى إدخال اسم الشركة المستأجرة');
+      alert('يرجى إدخال أو اختيار اسم العميل / المؤسسة');
       return;
     }
     if (!equipmentName.trim()) {
-      alert('يرجى اختيار أو إدخال اسم الكرين');
+      alert('يرجى اختيار الكرين من القائمة أو كتابة اسمه');
       return;
     }
     if (!startDate) {
@@ -295,7 +383,9 @@ export function ContractsPage() {
                 equipmentName: equipmentName.trim(),
                 equipmentType: equipmentType.trim() || 'كرين',
                 capacity: capacity.trim(),
-                plateNumber: plateNumber.trim(),
+                plateNumber: '',
+                driverId,
+                driverName: driverName.trim(),
                 projectName: projectName.trim(),
                 workLocation: workLocation.trim(),
                 startDate,
@@ -319,7 +409,9 @@ export function ContractsPage() {
         equipmentName: equipmentName.trim(),
         equipmentType: equipmentType.trim() || 'كرين',
         capacity: capacity.trim(),
-        plateNumber: plateNumber.trim(),
+        plateNumber: '',
+        driverId,
+        driverName: driverName.trim(),
         projectName: projectName.trim(),
         workLocation: workLocation.trim(),
         startDate,
@@ -597,8 +689,8 @@ export function ContractsPage() {
       return [
         `📊 *تقرير عقد تأجير كرين (إجمالي ${multi.monthsCount} أشهر)*`,
         `━━━━━━━━━━━━━━━━━━`,
-        `🏢 الشركة: *${contract.companyName}*`,
-        `🏗️ المعدة: *${contract.equipmentName}* (${contract.capacity || '-'})`,
+        `🏢 العميل / المؤسسة: *${contract.companyName}*`,
+        `🏗️ المعدة: *${contract.equipmentName}* ${contract.capacity ? `(${contract.capacity})` : ''}`,
         `📍 المشروع: ${contract.projectName || '-'} — ${contract.workLocation || '-'}`,
         `📅 المدة: من ${contract.startDate} إلى ${contract.endDate || 'مفتوح'}`,
         ``,
@@ -606,7 +698,7 @@ export function ContractsPage() {
         `🛑 إجمالي أيام التوقف: *${multi.totalStoppedDays} يوم*`,
         `💰 إجمالي المستحق: *${formatMoney(multi.totalDue)}*`,
         `💵 إجمالي المستلم: *${formatMoney(multi.totalReceived)}*`,
-        `⏳ المتبقي على الشركة: *${formatMoney(multi.totalRemaining)}*`,
+        `⏳ المتبقي: *${formatMoney(multi.totalRemaining)}*`,
         `🔧 مصاريف وسحوبات: ${formatMoney(multi.totalExpenses)}`,
         `📈 صافي الدخل: *${formatMoney(multi.totalNetIncome)}*`,
         `━━━━━━━━━━━━━━━━━━`,
@@ -618,8 +710,8 @@ export function ContractsPage() {
     return [
       `📄 *كشف حساب شهري — ${formatPeriodArabic(selectedPeriod)}*`,
       `━━━━━━━━━━━━━━━━━━`,
-      `🏢 الشركة: *${contract.companyName}*`,
-      `🏗️ المعدة: *${contract.equipmentName}* (${contract.plateNumber || '-'})`,
+      `🏢 العميل / المؤسسة: *${contract.companyName}*`,
+      `🏗️ المعدة: *${contract.equipmentName}* ${contract.capacity ? `(${contract.capacity})` : ''}`,
       `📍 المشروع: ${contract.projectName || '-'}`,
       `⚙️ نظام الحساب: ${
         contract.billingMode === 'fixed'
@@ -631,7 +723,7 @@ export function ContractsPage() {
       `🛑 أيام التوقف: *${sum.stoppedDays} يوم*`,
       `💰 المستحق للشهر: *${formatMoney(sum.dueAmount)}*`,
       `💵 المستلم: *${formatMoney(sum.receivedAmount)}*`,
-      `⏳ المتبقي على الشركة: *${formatMoney(sum.remainingAmount)}*`,
+      `⏳ المتبقي: *${formatMoney(sum.remainingAmount)}*`,
       `━━━━━━━━━━━━━━━━━━`,
       `BAKR PRO • إدارة العقود والمعدات`,
     ].join('\n');
@@ -719,8 +811,8 @@ export function ContractsPage() {
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-t">الإيجار الشهري</div><div class="kpi-v">${formatMoney(sum.monthlyRent)}</div></div>
           <div class="kpi"><div class="kpi-t">المستحق للفترة</div><div class="kpi-v">${formatMoney(sum.dueAmount)}</div></div>
-          <div class="kpi"><div class="kpi-t">المستلم من الشركة</div><div class="kpi-v">${formatMoney(sum.receivedAmount)}</div></div>
-          <div class="kpi"><div class="kpi-t">المتبقي على الشركة</div><div class="kpi-v">${formatMoney(sum.remainingAmount)}</div></div>
+          <div class="kpi"><div class="kpi-t">المستلم</div><div class="kpi-v">${formatMoney(sum.receivedAmount)}</div></div>
+          <div class="kpi"><div class="kpi-t">المتبقي</div><div class="kpi-v">${formatMoney(sum.remainingAmount)}</div></div>
         </div>
         <div class="sec-bar">ملخص التشغيل والحساب — ${escapeHtml(formatPeriodArabic(selectedPeriod))}</div>
         <table class="tbl">
@@ -903,14 +995,14 @@ export function ContractsPage() {
         </div>
         <div class="pdf-bd">
           <div class="info-box">
-            <div>الشركة المستأجرة: <strong>${escapeHtml(activeContract.companyName)}</strong></div>
-            <div>المعدة: <strong>${escapeHtml(activeContract.equipmentName)}</strong> (${escapeHtml(activeContract.capacity || '-')} • لوحة: ${escapeHtml(activeContract.plateNumber || '-')})</div>
+            <div>العميل / المؤسسة: <strong>${escapeHtml(activeContract.companyName)}</strong></div>
+            <div>المعدة: <strong>${escapeHtml(activeContract.equipmentName)}</strong> ${activeContract.capacity ? `(${escapeHtml(activeContract.capacity)})` : ''}</div>
             <div>المشروع والموقع: <strong>${escapeHtml(activeContract.projectName || '-')}</strong> — ${escapeHtml(activeContract.workLocation || '-')}</div>
             <div>مدة العقد: <strong dir="ltr">${escapeHtml(activeContract.startDate)}</strong> إلى <strong dir="ltr">${escapeHtml(activeContract.endDate || 'مستمر')}</strong></div>
           </div>
           ${sectionBodyHtml}
           <div class="signs">
-            <div class="sign-b">توقيع ممثل الشركة المستأجرة<div class="sign-l"></div></div>
+            <div class="sign-b">توقيع العميل / ممثل المؤسسة<div class="sign-l"></div></div>
             <div class="sign-b">توقيع المسؤول — BAKR PRO<div class="sign-l"></div></div>
           </div>
         </div>
@@ -1054,7 +1146,7 @@ export function ContractsPage() {
                 📑 العقود والحسابات الشهرية
               </h1>
               <p style={{ fontSize: 12, color: '#93c5fd', margin: 0 }}>
-                إدارة عقود الشركات، تقويم أيام التشغيل، الفوترة الشهرية وصافي الدخل
+                إدارة عقود العملاء والمؤسسات، تقويم أيام التشغيل، الفوترة وصافي الدخل
               </p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1182,7 +1274,7 @@ export function ContractsPage() {
                 : 'لا توجد عقود تأجير مسجلة حالياً'}
             </h2>
             <p style={{ fontSize: 13, color: '#94a3b8', marginBottom: 16 }}>
-              أضف أول عقد لشركة مستأجرة وكرين ليتم توليد أيام الشهر وحساب الإيجار
+              أضف أول عقد لعميل أو مؤسسة وكرين ليتم توليد أيام الشهر وحساب الإيجار
               تلقائياً.
             </p>
             {!showArchived && (
@@ -1241,8 +1333,8 @@ export function ContractsPage() {
                     {activeContract.capacity
                       ? ` • حمولة: ${activeContract.capacity}`
                       : ''}
-                    {activeContract.plateNumber
-                      ? ` • لوحة: ${activeContract.plateNumber}`
+                    {activeContract.driverName
+                      ? ` • المشغل: ${activeContract.driverName}`
                       : ''}
                   </div>
                   <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 3 }}>
@@ -1379,7 +1471,7 @@ export function ContractsPage() {
                     }}
                     onClick={() => shareContractWhatsApp('monthly')}
                   >
-                    🟢 واتساب الشركة
+                    🟢 واتساب العميل
                   </button>
                 </div>
               </div>
@@ -1434,7 +1526,7 @@ export function ContractsPage() {
 
                 <div style={{ ...panelStyle, padding: 13 }}>
                   <div style={{ fontSize: 11, color: '#fcd34d' }}>
-                    ⏳ المتبقي على الشركة
+                    ⏳ المتبقي
                   </div>
                   <div
                     style={{
@@ -1731,7 +1823,7 @@ export function ContractsPage() {
                   }}
                 >
                   <h3 style={{ margin: 0, fontSize: 16, color: '#6ee7b7' }}>
-                    💵 الدفعات المستلمة من الشركة
+                    💵 الدفعات المستلمة
                   </h3>
                   <button
                     type="button"
@@ -2219,6 +2311,7 @@ export function ContractsPage() {
         )}
       </div>
 
+      {/* نافذة إضافة / تعديل عقد */}
       {contractModalOpen && (
         <div
           style={{
@@ -2238,7 +2331,7 @@ export function ContractsPage() {
               margin: '0 auto',
               border: '2px solid #3b82f6',
               background: '#0a1d33',
-              paddingBottom: 90,
+              paddingBottom: 95,
             }}
           >
             <div
@@ -2268,8 +2361,29 @@ export function ContractsPage() {
                 gap: 10,
               }}
             >
+              {/* زر استيراد العميل أو المؤسسة ورقم الجوال من جهات الاتصال */}
+              <div style={{ gridColumn: '1 / -1' }}>
+                <button
+                  type="button"
+                  disabled={pickingContact}
+                  onClick={() => void handlePickCompanyContact()}
+                  style={{
+                    ...btnStyle,
+                    width: '100%',
+                    background: 'linear-gradient(135deg, #163d63, #0f2944)',
+                    borderColor: '#60a5fa',
+                    color: '#93c5fd',
+                    fontSize: 13,
+                  }}
+                >
+                  {pickingContact
+                    ? 'جاري فتح جهات الاتصال...'
+                    : '📱 اختيار اسم العميل / المؤسسة ورقم الجوال من جهات الاتصال'}
+                </button>
+              </div>
+
               <label style={{ fontSize: 12 }}>
-                اسم الشركة المستأجرة *
+                اسم العميل أو المؤسسة *
                 <input
                   list="bakr-clients-list"
                   style={{ ...inputStyle, marginTop: 4 }}
@@ -2280,7 +2394,7 @@ export function ContractsPage() {
                     const found = registeredClients.find((c) => c.name === val);
                     if (found?.phone && !companyPhone) setCompanyPhone(found.phone);
                   }}
-                  placeholder="اسم الشركة أو اختر من القائمة"
+                  placeholder="اسم العميل أو المؤسسة"
                 />
                 <datalist id="bakr-clients-list">
                   {registeredClients.map((c) => (
@@ -2290,7 +2404,7 @@ export function ContractsPage() {
               </label>
 
               <label style={{ fontSize: 12 }}>
-                جوال مسؤول الشركة (لواتساب)
+                رقم الجوال (لواتساب)
                 <input
                   type="tel"
                   dir="ltr"
@@ -2301,21 +2415,21 @@ export function ContractsPage() {
                 />
               </label>
 
+              {/* اختيار الكرين تلقائياً من المعدات المسجلة */}
               {registeredEquipments.length > 0 && (
                 <label style={{ fontSize: 12, gridColumn: '1 / -1' }}>
-                  اختيار سريع من المعدات المسجلة في التطبيق
+                  اختر الكرين (يتعبأ الاسم والنوع والحمولة تلقائياً) *
                   <select
-                    style={{ ...inputStyle, marginTop: 4 }}
+                    style={{ ...inputStyle, marginTop: 4, borderColor: '#3b82f6' }}
                     value={equipmentId}
                     onChange={(e) => handleSelectEquipment(e.target.value)}
                   >
-                    <option value="">-- اختر معدة مسجلة أو اكتب بياناتها يدوياً --</option>
                     {registeredEquipments.map((eq) => (
                       <option key={eq.id} value={eq.id}>
-                        {eq.name} {eq.capacity ? `(${eq.capacity})` : ''}{' '}
-                        {eq.plateNumber ? `- ${eq.plateNumber}` : ''}
+                        {eq.name} {eq.capacity ? `(${eq.capacity})` : ''}
                       </option>
                     ))}
+                    <option value="">+ إدخال اسم كرين جديد يدوياً</option>
                   </select>
                 </label>
               )}
@@ -2326,7 +2440,7 @@ export function ContractsPage() {
                   style={{ ...inputStyle, marginTop: 4 }}
                   value={equipmentName}
                   onChange={(e) => setEquipmentName(e.target.value)}
-                  placeholder="مثال: كرين تادانو 25 طن"
+                  placeholder="يتعبأ تلقائياً أو اكتب اسم الكرين"
                 />
               </label>
 
@@ -2351,13 +2465,24 @@ export function ContractsPage() {
               </label>
 
               <label style={{ fontSize: 12 }}>
-                رقم اللوحة
-                <input
+                المشغل / السائق
+                <select
                   style={{ ...inputStyle, marginTop: 4 }}
-                  value={plateNumber}
-                  onChange={(e) => setPlateNumber(e.target.value)}
-                  placeholder="أ ب ج 1234"
-                />
+                  value={driverId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setDriverId(id);
+                    const found = driversList.find((d) => String(d.id) === id);
+                    setDriverName(found ? found.name : '');
+                  }}
+                >
+                  <option value="">-- اختر السائق (اختياري) --</option>
+                  {driversList.map((d) => (
+                    <option key={String(d.id)} value={String(d.id)}>
+                      {d.name} {d.equipment ? `(${d.equipment})` : ''}
+                    </option>
+                  ))}
+                </select>
               </label>
 
               <label style={{ fontSize: 12 }}>
