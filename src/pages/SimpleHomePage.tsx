@@ -32,6 +32,7 @@ const tools:Tool[]=[
  ['reports','التقارير','ملخص الحسابات','/reports',FileText,'الحسابات والمالية'],
  ['transactions','الحركات','عمليات الحساب','/transactions',Wallet,'الحسابات والمالية'],
  ['monthly','الحساب الشهري','التفاصيل الشهرية','/monthly',CalendarDays,'الحسابات والمالية'],
+ ['contracts','العقود والحسابات الشهرية','عقود الكرينات · التشغيل · الفواتير','/contracts',FileText,'الحسابات والمالية'],
  ['workInvoice','فاتورة عمل','فاتورة مباشرة','/work-invoice',Receipt,'العملاء والمبيعات'],
  ['rentalInvoice','فاتورة إيجار','فاتورة تأجير','/rental-invoice',Receipt,'العملاء والمبيعات'],
  ['qualify','تأهيل المشغل','شهادات السائق','/operator-qualification',HardHat,'التشغيل والمعدات'],
@@ -56,7 +57,7 @@ const tools:Tool[]=[
  ['about','حول التطبيق','معلومات التطبيق','/about',FileText,'الإعدادات والحماية']
 ].map(([id,label,hint,to,icon,group])=>({id:id as string,label:label as string,hint:hint as string,to:to as string,icon:icon as Tool['icon'],group:group as string}));
 const defaults=['drivers','equipment','customers','invoices','expenses','trips'];
-const shortcutDefaults=['ai','quote','workInvoice','reports','transactions','withdrawals','monthly'];
+const shortcutDefaults=['contracts','ai','quote','workInvoice','reports','transactions','monthly'];
 const toolIds=tools.map(t=>t.id);
 type Prefs={favorites:string[];hidden:string[];order:string[];large:string[];shortcuts?:string[];extraShortcuts?:string[]};
 const normalizeIds=(v:unknown):string[]=>Array.isArray(v)?Array.from(new Set(v.filter((id):id is string=>typeof id==='string'&&toolIds.includes(id)))):[];
