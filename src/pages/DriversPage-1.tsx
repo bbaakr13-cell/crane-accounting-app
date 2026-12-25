@@ -274,27 +274,116 @@ export function DriversPage() {
   }
 
   function buildSettlementMarkup(entry: DriverSettlement) {
-    const row = (label: string, value: string) =>
-      `<div style="display:flex;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding:13px 4px;font-size:17px;"><span>${safeText(label)}</span><strong>${safeText(value)}</strong></div>`;
     const amount = (n: number) => `${englishNumber(n)} ر.س`;
     const isDraft = entry.id.startsWith('draft-');
-    return `<div dir="rtl" style="box-sizing:border-box;width:794px;min-height:1122px;background:#fff;color:#112540;font:19px Tahoma,Arial,sans-serif;padding:36px">
-       <div style="background:#071c35;color:#fff;border-bottom:7px solid #d5a84c;border-radius:18px;padding:30px">
-         <div style="display:flex;justify-content:space-between;align-items:center;">
-           <div style="color:#e8ba61;font-size:24px;font-weight:900">BAKR PRO</div>
-           ${isDraft ? '<div style="background:#f59e0b;color:#112540;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:900;">مسودة معاينة</div>' : ''}
-         </div>
-         <h1 style="font-size:30px;margin:16px 0 8px">كشف تصفية حساب السائق</h1>
-         <div style="font-size:15px;color:#dbe3ec">كشف مالي ${isDraft ? 'قبل الحفظ' : 'محفوظ'} • ${safeText(periodText(entry.period))}</div>
-       </div>
-       <div style="margin:24px 0;padding:18px 22px;background:#f4f7fb;border-radius:16px">${row('اسم السائق', entry.driverName)}${row('المعدة', entry.equipment || '-')}${row('تاريخ التصفية', entry.createdAt.slice(0, 10))}${row('الشهر', periodText(entry.period))}</div>
-       ${row('الراتب الأساسي', amount(entry.salary))}${row('الإضافي', amount(entry.extra))}${row('السلف اليدوية السابقة', amount(entry.manualWithdrawals))}${row('السلف والحركات المرتبطة', amount(entry.automaticWithdrawals))}${row('دفعات تصفية سابقة', amount(entry.previousPayments))}${row('خصومات غياب سابقة', amount(entry.previousAbsenceDeductions))}
-       <div style="background:#f2f6fb;border-radius:13px;padding:6px 20px;margin-top:16px">${row('المتبقي قبل هذه التصفية', amount(entry.balanceBefore))}${row('دفعة السائق الحالية', amount(entry.paidNow))}${row('خصم الغياب المعتمد', amount(entry.absenceDeduction))}</div>
-       <div style="background:#0a392c;color:#fff;border-radius:13px;padding:20px;display:flex;justify-content:space-between;font-weight:bold;margin-top:24px;font-size:22px;"><span>المتبقي بعد التصفية</span><span>${amount(entry.balanceAfter)}</span></div>
-       <p style="font-size:15px;margin-top:18px;line-height:1.8">ملاحظات: ${safeText(entry.note || 'لا توجد')}</p>
-       <div style="display:flex;gap:45px;justify-content:space-between;margin-top:60px"><div>توقيع السائق<br/><br/>____________________</div><div>توقيع المسؤول<br/><br/>____________________</div></div>
-       <div style="text-align:center;font-size:12px;color:#64748b;margin-top:48px">BAKR PRO • وثيقة إدارية داخلية لحساب السائق</div>
-       </div>`;
+    const totalWithdrawn =
+      safeMoney(entry.manualWithdrawals) +
+      safeMoney(entry.automaticWithdrawals) +
+      safeMoney(entry.previousPayments) +
+      safeMoney(entry.previousAbsenceDeductions);
+
+    return `
+    <div dir="rtl" style="box-sizing:border-box;width:794px;height:1122px;background:#f8fafc;color:#0b1e36;font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;position:relative;">
+      
+      <!-- الترويسة العلوية مع صورة الكرين -->
+      <div style="position:relative;height:210px;background:linear-gradient(125deg,#071c35 55%,#143860);border-bottom:8px solid #d4a94b;overflow:hidden;flex-shrink:0;">
+        <img src="/vip-sany-crane.webp" alt="SANY Crane" style="position:absolute;left:0;top:0;height:100%;width:52%;object-fit:cover;opacity:0.92;mask-image:linear-gradient(to right, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%);-webkit-mask-image:linear-gradient(to right, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%);" />
+        <div style="position:relative;z-index:2;padding:28px 34px;display:flex;flex-direction:column;justify-content:center;height:100%;max-width:58%;">
+          <div style="font-size:38px;font-weight:900;color:#ffffff;letter-spacing:1px;line-height:1;" dir="ltr">BAKR <span style="color:#e8ba61;">PRO</span></div>
+          <div style="font-size:13px;color:#e8ba61;letter-spacing:2px;margin-top:6px;font-weight:800;" dir="ltr">— BAKR AL-MASBAHI —</div>
+          <div style="font-size:16px;color:#e2e8f0;margin-top:8px;font-weight:700;">إدارة حسابات كرينات ومعدات ثقيلة</div>
+          ${isDraft ? '<span style="display:inline-block;width:fit-content;margin-top:10px;background:#f59e0b;color:#0b1e36;padding:3px 12px;border-radius:999px;font-size:11.5px;font-weight:900;">مسودة معاينة</span>' : ''}
+        </div>
+      </div>
+
+      <!-- عنوان الكشف -->
+      <div style="text-align:center;padding:22px 24px 14px;background:#ffffff;">
+        <div style="font-size:34px;font-weight:900;color:#071c35;line-height:1.2;">كشف تصفية حساب السائق</div>
+        <div style="font-size:16px;color:#475569;font-weight:700;margin-top:4px;" dir="ltr">Driver Settlement Statement</div>
+      </div>
+
+      <!-- المحتوى -->
+      <div style="flex:1;padding:8px 34px 20px;background:#ffffff;display:flex;flex-direction:column;gap:14px;">
+
+        <!-- بطاقة الشهر واسم السائق -->
+        <div style="display:grid;grid-template-columns:1fr 1.25fr;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:16px;overflow:hidden;box-shadow:0 3px 10px rgba(7,28,53,0.05);">
+          <div style="padding:16px 20px;display:flex;align-items:center;gap:14px;border-left:1.5px solid #cbd5e1;">
+            <span style="font-size:28px;">📅</span>
+            <div>
+              <div style="font-size:13px;color:#64748b;font-weight:700;">الشهر</div>
+              <div style="font-size:20px;font-weight:900;color:#071c35;">${safeText(periodText(entry.period))}</div>
+            </div>
+          </div>
+          <div style="padding:16px 20px;display:flex;align-items:center;gap:14px;">
+            <span style="font-size:28px;">👷</span>
+            <div>
+              <div style="font-size:13px;color:#64748b;font-weight:700;">اسم السائق</div>
+              <div style="font-size:21px;font-weight:900;color:#071c35;">${safeText(entry.driverName)}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- الراتب الأساسي + السلف -->
+        <div style="background:#ffffff;border:1.5px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 3px 10px rgba(7,28,53,0.04);">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid #e2e8f0;">
+            <span style="font-size:19px;font-weight:800;color:#1e293b;">💼 الراتب الأساسي ${entry.extra > 0 ? `+ الإضافي (${amount(entry.extra)})` : ''}</span>
+            <strong style="font-size:22px;font-weight:900;color:#071c35;">${amount(safeMoney(entry.salary) + safeMoney(entry.extra))}</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:16px 24px;">
+            <span style="font-size:19px;font-weight:800;color:#1e293b;">⇄ إجمالي السلف والحركات المحسوبة</span>
+            <strong style="font-size:22px;font-weight:900;color:#071c35;">${amount(totalWithdrawn)}</strong>
+          </div>
+        </div>
+
+        <!-- شريط المتبقي الحالي (كحلي + ذهبي) -->
+        <div style="display:flex;border-radius:16px;overflow:hidden;box-shadow:0 5px 14px rgba(7,28,53,0.14);min-height:74px;">
+          <div style="flex:1;background:#071c35;color:#ffffff;padding:16px 26px;display:flex;align-items:center;font-size:24px;font-weight:900;">
+            🪙 &nbsp; المتبقي الحالي
+          </div>
+          <div style="width:230px;background:linear-gradient(135deg,#f0c766,#c99632);color:#071c35;padding:16px 24px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:900;">
+            ${amount(entry.balanceBefore)}
+          </div>
+        </div>
+
+        <!-- دفعة اليوم + خصم الغياب -->
+        <div style="background:#ffffff;border:1.5px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 3px 10px rgba(7,28,53,0.04);">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid #e2e8f0;">
+            <span style="font-size:19px;font-weight:800;color:#1e293b;">💵 مبلغ دفعة السائق الآن</span>
+            <strong style="font-size:22px;font-weight:900;color:#071c35;">${amount(entry.paidNow)}</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:16px 24px;">
+            <span style="font-size:19px;font-weight:800;color:#1e293b;">📆 خصم غياب متفق عليه (اختياري)</span>
+            <strong style="font-size:22px;font-weight:900;color:#071c35;">${amount(entry.absenceDeduction)}</strong>
+          </div>
+        </div>
+
+        <!-- شريط المتبقي بعد التصفية (أخضر) -->
+        <div style="background:linear-gradient(135deg,#0f6a2e,#074d1f);color:#ffffff;border-radius:16px;padding:18px 28px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 6px 16px rgba(7,77,31,0.22);">
+          <div style="font-size:25px;font-weight:900;display:flex;align-items:center;gap:12px;">
+            <span style="font-size:26px;">✅</span>
+            <span>المتبقي بعد التصفية</span>
+          </div>
+          <div style="font-size:32px;font-weight:900;">${amount(entry.balanceAfter)}</div>
+        </div>
+
+        ${entry.note ? `<div style="background:#f8fafc;border:1px dashed #94a3b8;border-radius:10px;padding:10px 16px;font-size:14px;color:#334155;"><strong>ملاحظات:</strong> ${safeText(entry.note)}</div>` : ''}
+
+        <!-- التوقيعات -->
+        <div style="margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:40px;padding:16px 20px 10px;text-align:center;">
+          <div>
+            <div style="font-size:20px;font-weight:900;color:#071c35;margin-bottom:42px;">توقيع السائق</div>
+            <div style="border-bottom:2px solid #94a3b8;width:78%;margin:0 auto;"></div>
+          </div>
+          <div style="border-right:1.5px solid #e2e8f0;">
+            <div style="font-size:20px;font-weight:900;color:#071c35;margin-bottom:42px;">توقيع المسؤول</div>
+            <div style="border-bottom:2px solid #94a3b8;width:78%;margin:0 auto;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- التذييل -->
+      <div style="height:26px;background:linear-gradient(90deg,#071c35 0%,#071c35 70%,#d4a94b 100%);border-top:4px solid #d4a94b;flex-shrink:0;"></div>
+    </div>`;
   }
 
   async function saveSettlementPdf(entry: DriverSettlement, shareAfterSave = false) {
@@ -304,6 +393,19 @@ export function DriversPage() {
     host.innerHTML = buildSettlementMarkup(entry);
     document.body.appendChild(host);
     try {
+      await document.fonts.ready;
+      const imgs = Array.from(host.querySelectorAll('img')) as HTMLImageElement[];
+      await Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                img.onload = () => resolve();
+                img.onerror = () => resolve();
+                setTimeout(resolve, 3500);
+              })
+        )
+      );
       const canvas = await html2canvas(host.firstElementChild as HTMLElement, {
         scale: Capacitor.isNativePlatform() ? 2 : 3,
         backgroundColor: '#fff',
@@ -2464,7 +2566,7 @@ export function DriversPage() {
             style={{
               flex: 1,
               overflow: 'auto',
-              padding: '16px 8px',
+              padding: '12px 6px',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'flex-start',
@@ -2472,11 +2574,13 @@ export function DriversPage() {
           >
             <div
               style={{
-                width: '100%',
-                maxWidth: 794,
-                overflowX: 'auto',
+                width: 794,
+                minHeight: 1123,
+                zoom: Math.min(1, (window.innerWidth - 16) / 794),
                 borderRadius: 12,
+                overflow: 'hidden',
                 boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+                background: '#ffffff',
               }}
               dangerouslySetInnerHTML={{
                 __html: buildStatementMarkup(previewDriver),
@@ -2573,7 +2677,7 @@ export function DriversPage() {
             style={{
               flex: 1,
               overflow: 'auto',
-              padding: '16px 8px',
+              padding: '12px 6px',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'flex-start',
@@ -2581,11 +2685,13 @@ export function DriversPage() {
           >
             <div
               style={{
-                width: '100%',
-                maxWidth: 794,
-                overflowX: 'auto',
+                width: 794,
+                minHeight: 1122,
+                zoom: Math.min(1, (window.innerWidth - 16) / 794),
                 borderRadius: 12,
+                overflow: 'hidden',
                 boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+                background: '#ffffff',
               }}
               dangerouslySetInnerHTML={{
                 __html: buildSettlementMarkup(previewSettlement),
