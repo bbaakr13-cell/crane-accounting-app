@@ -58,14 +58,12 @@ jobs:
 
       - name: Install dependencies
         working-directory: ${{ steps.project.outputs.dir }}
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Install compatible Capacitor 8 libraries
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          # Install the entire Capacitor 8 family in ONE npm command.
-          # Otherwise unversioned plugins can upgrade core to v9 and cause ERESOLVE.
-          npm install \
+          npm install --legacy-peer-deps \
             jspdf \
             html2canvas \
             '@capacitor/core@^8' \
@@ -110,7 +108,7 @@ jobs:
 
       - name: Install local PDF preview library
         working-directory: ${{ steps.project.outputs.dir }}
-        run: npm install --save-exact pdfjs-dist@6.5.438
+        run: npm install --legacy-peer-deps --save-exact pdfjs-dist@6.5.438
 
       - name: Build web app
         working-directory: ${{ steps.project.outputs.dir }}
@@ -260,7 +258,7 @@ jobs:
           rm -rf assets
           mkdir -p assets
 
-          cp src/app-icon.png assets/icon.png
+          cp public/baakr-pro-logo.png assets/icon.png
 
           npx @capacitor/assets generate \
             --android \
@@ -287,7 +285,7 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           keytool -list -v \
             -keystore android/app/crane-release.jks \
