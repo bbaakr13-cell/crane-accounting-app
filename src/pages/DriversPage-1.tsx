@@ -285,12 +285,12 @@ export function DriversPage() {
     return `
     <div dir="rtl" style="box-sizing:border-box;width:794px;height:1122px;background:#f8fafc;color:#0b1e36;font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;position:relative;">
       
-      <!-- الترويسة العلوية مع صورة الكرين -->
-      <div style="position:relative;height:210px;background:linear-gradient(125deg,#071c35 55%,#143860);border-bottom:8px solid #d4a94b;overflow:hidden;flex-shrink:0;">
-        <img src="/vip-sany-crane.webp" alt="SANY Crane" style="position:absolute;left:0;top:0;height:100%;width:52%;object-fit:cover;opacity:0.92;mask-image:linear-gradient(to right, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%);-webkit-mask-image:linear-gradient(to right, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%);" />
-        <div style="position:relative;z-index:2;padding:28px 34px;display:flex;flex-direction:column;justify-content:center;height:100%;max-width:58%;">
-          <div style="font-size:38px;font-weight:900;color:#ffffff;letter-spacing:1px;line-height:1;" dir="ltr">BAKR <span style="color:#e8ba61;">PRO</span></div>
-          <div style="font-size:13px;color:#e8ba61;letter-spacing:2px;margin-top:6px;font-weight:800;" dir="ltr">— BAKR AL-MASBAHI —</div>
+      <!-- الترويسة العلوية المعدلة: الشعار يميناً والكرين كاملاً يساراً -->
+      <div style="position:relative;height:215px;background:linear-gradient(125deg,#071c35 52%,#143860);border-bottom:8px solid #d4a94b;overflow:hidden;flex-shrink:0;">
+        <img src="/vip-sany-crane.webp" alt="SANY Crane" style="position:absolute;left:0;bottom:0;height:100%;width:56%;object-fit:contain;object-position:left bottom;opacity:0.96;" />
+        <div style="position:relative;z-index:2;padding:24px 36px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:right;height:100%;width:50%;">
+          <div style="font-size:40px;font-weight:900;color:#ffffff;letter-spacing:1px;line-height:1;" dir="ltr">BAKR <span style="color:#e8ba61;">PRO</span></div>
+          <div style="font-size:13px;color:#e8ba61;letter-spacing:2px;margin-top:8px;font-weight:800;" dir="ltr">— BAKR AL-MASBAHI —</div>
           <div style="font-size:16px;color:#e2e8f0;margin-top:8px;font-weight:700;">إدارة حسابات كرينات ومعدات ثقيلة</div>
           ${isDraft ? '<span style="display:inline-block;width:fit-content;margin-top:10px;background:#f59e0b;color:#0b1e36;padding:3px 12px;border-radius:999px;font-size:11.5px;font-weight:900;">مسودة معاينة</span>' : ''}
         </div>
