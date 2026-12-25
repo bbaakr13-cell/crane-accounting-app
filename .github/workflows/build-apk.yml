@@ -253,7 +253,7 @@ jobs:
       - name: Generate BAKR PRO app icon
         working-directory: ${{ steps.project.outputs.dir }}
         run: |
-          npm install --no-save @capacitor/assets
+          npm install --legacy-peer-deps --no-save @capacitor/assets
 
           rm -rf assets
           mkdir -p assets
@@ -285,7 +285,7 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           keytool -list -v \
             -keystore android/app/crane-release.jks \
