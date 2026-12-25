@@ -162,6 +162,7 @@ export function DriversPage() {
   const [statementMonth, setStatementMonth] = useState(currentPeriod());
   const [statementAllMovements, setStatementAllMovements] = useState(false);
   const [previewDriver, setPreviewDriver] = useState<Driver | null>(null);
+  const [previewSettlement, setPreviewSettlement] = useState<DriverSettlement | null>(null);
   const [showAddDriver, setShowAddDriver] = useState(false);
   const [editingDriver, setEditingDriver] = useState<number | null>(null);
   const [openDriverId, setOpenDriverId] = useState<number | null>(null);
@@ -204,6 +205,33 @@ export function DriversPage() {
     setSettlementNote('');
   }
 
+  function buildDraftSettlement(driver: Driver): DriverSettlement {
+    const balanceBefore = getRemaining(driver);
+    const deduction = safeMoney(absenceDeduction);
+    const paid = safeMoney(paidNow);
+    return {
+      id: `draft-${Date.now()}`,
+      driverId: driver.id,
+      driverName: driver.name,
+      equipment: driver.equipment,
+      period: currentPeriod(),
+      createdAt: new Date().toISOString(),
+      salary: safeMoney(driver.salary),
+      extra: safeMoney(driver.extraAmount),
+      manualWithdrawals: safeMoney(driver.withdrawals),
+      automaticWithdrawals: getAutomaticWithdrawals(driver),
+      previousPayments: getSettledPayments(driver),
+      previousAbsenceDeductions: getAbsenceDeductions(driver),
+      workDays: safeMoney(driver.workDays),
+      absentDays: safeMoney(driver.absentDays),
+      absenceDeduction: deduction,
+      paidNow: paid,
+      balanceBefore,
+      balanceAfter: balanceBefore - deduction - paid,
+      note: settlementNote.trim(),
+    };
+  }
+
   function confirmSettlement(driver: Driver) {
     if (driversPending || driversError) {
       alert('تأكد من اكتمال حفظ بيانات السائق قبل التصفية');
@@ -237,85 +265,96 @@ export function DriversPage() {
       return;
 
     const settlement: DriverSettlement = {
+      ...buildDraftSettlement(driver),
       id: `settlement-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      driverId: driver.id,
-      driverName: driver.name,
-      equipment: driver.equipment,
-      period: currentPeriod(),
-      createdAt: new Date().toISOString(),
-      salary: safeMoney(driver.salary),
-      extra: safeMoney(driver.extraAmount),
-      manualWithdrawals: safeMoney(driver.withdrawals),
-      automaticWithdrawals: getAutomaticWithdrawals(driver),
-      previousPayments: getSettledPayments(driver),
-      previousAbsenceDeductions: getAbsenceDeductions(driver),
-      workDays: safeMoney(driver.workDays),
-      absentDays: safeMoney(driver.absentDays),
-      absenceDeduction: deduction,
-      paidNow: paid,
-      balanceBefore,
-      balanceAfter: balanceBefore - deduction - paid,
-      note: settlementNote.trim(),
     };
     setSettlements((prev) => [settlement, ...prev]);
     setSettlingId(null);
     alert('تم حفظ التصفية. أصبحت الدفعة والخصم ضمن رصيد السائق، وحُفظ كشف مستقل.');
   }
 
-  async function saveSettlementPdf(entry: DriverSettlement) {
+  function buildSettlementMarkup(entry: DriverSettlement) {
+    const row = (label: string, value: string) =>
+      `<div style="display:flex;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding:13px 4px;font-size:17px;"><span>${safeText(label)}</span><strong>${safeText(value)}</strong></div>`;
+    const amount = (n: number) => `${englishNumber(n)} ر.س`;
+    const isDraft = entry.id.startsWith('draft-');
+    return `<div dir="rtl" style="box-sizing:border-box;width:794px;min-height:1122px;background:#fff;color:#112540;font:19px Tahoma,Arial,sans-serif;padding:36px">
+       <div style="background:#071c35;color:#fff;border-bottom:7px solid #d5a84c;border-radius:18px;padding:30px">
+         <div style="display:flex;justify-content:space-between;align-items:center;">
+           <div style="color:#e8ba61;font-size:24px;font-weight:900">BAKR PRO</div>
+           ${isDraft ? '<div style="background:#f59e0b;color:#112540;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:900;">مسودة معاينة</div>' : ''}
+         </div>
+         <h1 style="font-size:30px;margin:16px 0 8px">كشف تصفية حساب السائق</h1>
+         <div style="font-size:15px;color:#dbe3ec">كشف مالي ${isDraft ? 'قبل الحفظ' : 'محفوظ'} • ${safeText(periodText(entry.period))}</div>
+       </div>
+       <div style="margin:24px 0;padding:18px 22px;background:#f4f7fb;border-radius:16px">${row('اسم السائق', entry.driverName)}${row('المعدة', entry.equipment || '-')}${row('تاريخ التصفية', entry.createdAt.slice(0, 10))}${row('الشهر', periodText(entry.period))}</div>
+       ${row('الراتب الأساسي', amount(entry.salary))}${row('الإضافي', amount(entry.extra))}${row('السلف اليدوية السابقة', amount(entry.manualWithdrawals))}${row('السلف والحركات المرتبطة', amount(entry.automaticWithdrawals))}${row('دفعات تصفية سابقة', amount(entry.previousPayments))}${row('خصومات غياب سابقة', amount(entry.previousAbsenceDeductions))}
+       <div style="background:#f2f6fb;border-radius:13px;padding:6px 20px;margin-top:16px">${row('المتبقي قبل هذه التصفية', amount(entry.balanceBefore))}${row('دفعة السائق الحالية', amount(entry.paidNow))}${row('خصم الغياب المعتمد', amount(entry.absenceDeduction))}</div>
+       <div style="background:#0a392c;color:#fff;border-radius:13px;padding:20px;display:flex;justify-content:space-between;font-weight:bold;margin-top:24px;font-size:22px;"><span>المتبقي بعد التصفية</span><span>${amount(entry.balanceAfter)}</span></div>
+       <p style="font-size:15px;margin-top:18px;line-height:1.8">ملاحظات: ${safeText(entry.note || 'لا توجد')}</p>
+       <div style="display:flex;gap:45px;justify-content:space-between;margin-top:60px"><div>توقيع السائق<br/><br/>____________________</div><div>توقيع المسؤول<br/><br/>____________________</div></div>
+       <div style="text-align:center;font-size:12px;color:#64748b;margin-top:48px">BAKR PRO • وثيقة إدارية داخلية لحساب السائق</div>
+       </div>`;
+  }
+
+  async function saveSettlementPdf(entry: DriverSettlement, shareAfterSave = false) {
     setBusy(true);
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;z-index:-1;';
-    const row = (label: string, value: string) =>
-      `<div style="display:flex;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding:15px 4px"><span>${safeText(label)}</span><strong>${safeText(value)}</strong></div>`;
-    const amount = (n: number) => `${englishNumber(n)} ر.س`;
-    host.innerHTML = `<div dir="rtl" style="box-sizing:border-box;width:794px;min-height:1122px;background:#fff;color:#112540;font:20px Tahoma,Arial,sans-serif;padding:36px">
-       <div style="background:#071c35;color:#fff;border-bottom:7px solid #d5a84c;border-radius:18px;padding:33px"><div style="color:#e8ba61;font-size:23px;font-weight:900">BAKR PRO</div><h1 style="font-size:32px;margin:18px 0 8px">كشف تصفية حساب السائق</h1><div style="font-size:16px;color:#dbe3ec">كشف مالي محفوظ • ${safeText(periodText(entry.period))}</div></div>
-       <div style="margin:28px 0;padding:22px;background:#f4f7fb;border-radius:16px">${row('اسم السائق', entry.driverName)}${row('المعدة', entry.equipment || '-')}${row('تاريخ التصفية', entry.createdAt.slice(0, 10))}${row('الشهر', periodText(entry.period))}</div>
-       ${row('الراتب الأساسي', amount(entry.salary))}${row('الإضافي', amount(entry.extra))}${row('السلف اليدوية السابقة', amount(entry.manualWithdrawals))}${row('السلف والحركات المرتبطة', amount(entry.automaticWithdrawals))}${row('دفعات تصفية سابقة', amount(entry.previousPayments))}${row('خصومات غياب سابقة', amount(entry.previousAbsenceDeductions))}
-       <div style="background:#f2f6fb;border-radius:13px;padding:5px 20px;margin-top:15px">${row('المتبقي قبل هذه التصفية', amount(entry.balanceBefore))}${row('دفعة السائق الحالية', amount(entry.paidNow))}${row('خصم الغياب المعتمد', amount(entry.absenceDeduction))}</div>
-       <div style="background:#0a392c;color:#fff;border-radius:13px;padding:20px;display:flex;justify-content:space-between;font-weight:bold;margin-top:25px"><span>المتبقي بعد التصفية</span><span>${amount(entry.balanceAfter)}</span></div>
-       <p style="font-size:15px;margin-top:18px;line-height:1.8">ملاحظات: ${safeText(entry.note || 'لا توجد')}</p>
-       <div style="display:flex;gap:45px;justify-content:space-between;margin-top:65px"><div>توقيع السائق<br/>____________________</div><div>توقيع المسؤول<br/>____________________</div></div>
-       <div style="text-align:center;font-size:12px;color:#64748b;margin-top:52px">BAKR PRO • وثيقة إدارية داخلية لحساب السائق</div>
-       </div>`;
+    host.innerHTML = buildSettlementMarkup(entry);
     document.body.appendChild(host);
     try {
       const canvas = await html2canvas(host.firstElementChild as HTMLElement, {
-        scale: 3,
+        scale: Capacitor.isNativePlatform() ? 2 : 3,
         backgroundColor: '#fff',
         useCORS: true,
         logging: false,
       });
       const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
       doc.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST');
-      const fileName = `BAKR-PRO-Driver-${entry.driverName.replace(/[^\w\u0600-\u06FF-]+/g, '-')}-${entry.period}.pdf`;
+      const fileName = `BAKR-PRO-Settlement-${entry.driverName.replace(/[^\w\u0600-\u06FF-]+/g, '-')}-${entry.period}.pdf`;
       if (Capacitor.isNativePlatform()) {
-        try {
-          const uri = await Filesystem.writeFile({
-            path: `BAKR_PRO/${fileName}`,
-            data: doc.output('datauristring').split(',')[1],
-            directory: Directory.Documents,
+        const base64 = doc.output('datauristring').split(',')[1];
+        if (shareAfterSave) {
+          const cached = await Filesystem.writeFile({
+            path: fileName,
+            data: base64,
+            directory: Directory.Cache,
             recursive: true,
           });
-          alert('تم حفظ كشف التصفية في المستندات: BAKR_PRO');
-          console.info('Saved settlement:', uri.uri);
-        } catch {
-          const fallback = await Filesystem.writeFile({
-            path: fileName,
-            data: doc.output('datauristring').split(',')[1],
-            directory: Directory.Cache,
-          });
           await Share.share({
-            title: 'كشف تصفية السائق',
-            files: [fallback.uri],
-            dialogTitle: 'حفظ أو مشاركة كشف التصفية',
+            title: `كشف تصفية ${entry.driverName}`,
+            files: [cached.uri],
+            dialogTitle: 'مشاركة كشف التصفية PDF',
           });
+        } else {
+          try {
+            await Filesystem.writeFile({
+              path: `BAKR_PRO/${fileName}`,
+              data: base64,
+              directory: Directory.Documents,
+              recursive: true,
+            });
+            alert('تم حفظ كشف التصفية في المستندات: BAKR_PRO');
+          } catch {
+            const fallback = await Filesystem.writeFile({
+              path: fileName,
+              data: base64,
+              directory: Directory.Cache,
+            });
+            await Share.share({
+              title: 'كشف تصفية السائق',
+              files: [fallback.uri],
+              dialogTitle: 'حفظ أو مشاركة كشف التصفية',
+            });
+          }
         }
-      } else doc.save(fileName);
+      } else {
+        doc.save(fileName);
+      }
     } catch (e) {
       console.error(e);
-      alert('تعذر حفظ الكشف، حاول مرة أخرى');
+      alert('تعذر إنشاء الكشف، حاول مرة أخرى');
     } finally {
       host.remove();
       setBusy(false);
@@ -931,7 +970,6 @@ export function DriversPage() {
             page-break-after: always;
           }
           .st-page * { box-sizing: border-box; }
-
           .st-header {
             height: 132px;
             flex-shrink: 0;
@@ -944,271 +982,46 @@ export function DriversPage() {
             color: #ffffff;
           }
           .st-brand { text-align: right; }
-          .st-brand-title {
-            font-size: 27px;
-            font-weight: 900;
-            color: #ffffff;
-            letter-spacing: 0.5px;
-            line-height: 1.1;
-          }
+          .st-brand-title { font-size: 27px; font-weight: 900; color: #ffffff; letter-spacing: 0.5px; line-height: 1.1; }
           .st-brand-title span { color: #e2b857; }
-          .st-brand-sub {
-            font-size: 11px;
-            font-weight: 700;
-            color: #cbd5e1;
-            letter-spacing: 1.4px;
-            margin-top: 4px;
-          }
+          .st-brand-sub { font-size: 11px; font-weight: 700; color: #cbd5e1; letter-spacing: 1.4px; margin-top: 4px; }
           .st-center-title { text-align: center; }
-          .st-en-label {
-            font-size: 11px;
-            font-weight: 800;
-            color: #e2b857;
-            letter-spacing: 1.1px;
-            margin-bottom: 4px;
-          }
-          .st-center-title h1 {
-            margin: 0;
-            font-size: 26px;
-            font-weight: 900;
-            color: #ffffff;
-            line-height: 1.25;
-          }
-          .st-center-title p {
-            margin: 5px 0 0;
-            font-size: 14.5px;
-            font-weight: 700;
-            color: #e2e8f0;
-          }
-          .st-meta {
-            text-align: left;
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            gap: 8px;
-          }
-          .st-issue {
-            font-size: 12.5px;
-            font-weight: 700;
-            color: #e2e8f0;
-          }
-          .st-page-pill {
-            background: rgba(255,255,255,0.12);
-            border: 1px solid rgba(255,255,255,0.22);
-            border-radius: 999px;
-            padding: 4px 14px;
-            font-size: 12px;
-            font-weight: 800;
-            color: #ffffff;
-          }
-
-          .st-body {
-            flex: 1;
-            padding: 20px 32px 14px;
-            display: flex;
-            flex-direction: column;
-          }
-
-          .st-profile-card {
-            border: 1.5px solid #e2e8f0;
-            border-top: 4px solid #c99b38;
-            border-radius: 14px;
-            padding: 16px 22px;
-            background: #ffffff;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            box-shadow: 0 2px 8px rgba(13,43,73,0.04);
-          }
-          .st-profile-right {
-            display: flex;
-            align-items: center;
-            gap: 16px;
-          }
-          .st-avatar {
-            width: 64px;
-            height: 64px;
-            border-radius: 50%;
-            overflow: hidden;
-            flex-shrink: 0;
-          }
-          .st-driver-name {
-            font-size: 25px;
-            font-weight: 900;
-            color: #0b1e36;
-            line-height: 1.2;
-          }
-          .st-driver-meta {
-            margin-top: 6px;
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            font-size: 14px;
-            color: #334155;
-          }
+          .st-en-label { font-size: 11px; font-weight: 800; color: #e2b857; letter-spacing: 1.1px; margin-bottom: 4px; }
+          .st-center-title h1 { margin: 0; font-size: 26px; font-weight: 900; color: #ffffff; line-height: 1.25; }
+          .st-center-title p { margin: 5px 0 0; font-size: 14.5px; font-weight: 700; color: #e2e8f0; }
+          .st-meta { text-align: left; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+          .st-issue { font-size: 12.5px; font-weight: 700; color: #e2e8f0; }
+          .st-page-pill { background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); border-radius: 999px; padding: 4px 14px; font-size: 12px; font-weight: 800; color: #ffffff; }
+          .st-body { flex: 1; padding: 20px 32px 14px; display: flex; flex-direction: column; }
+          .st-profile-card { border: 1.5px solid #e2e8f0; border-top: 4px solid #c99b38; border-radius: 14px; padding: 16px 22px; background: #ffffff; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 2px 8px rgba(13,43,73,0.04); }
+          .st-profile-right { display: flex; align-items: center; gap: 16px; }
+          .st-avatar { width: 64px; height: 64px; border-radius: 50%; overflow: hidden; flex-shrink: 0; }
+          .st-driver-name { font-size: 25px; font-weight: 900; color: #0b1e36; line-height: 1.2; }
+          .st-driver-meta { margin-top: 6px; display: flex; align-items: center; gap: 16px; font-size: 14px; color: #334155; }
           .st-profile-left { text-align: center; }
-          .st-equip-pill {
-            background: #0d2b49;
-            color: #ffffff;
-            font-size: 12.5px;
-            font-weight: 800;
-            padding: 5px 18px;
-            border-radius: 999px;
-          }
-          .st-equip-name {
-            margin-top: 8px;
-            font-size: 16px;
-            font-weight: 800;
-            color: #1e293b;
-          }
-
-          .st-metrics-grid {
-            margin-top: 16px;
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 12px;
-          }
-          .st-metric-card {
-            border: 1.5px solid #cbd5e1;
-            border-radius: 12px;
-            padding: 13px 10px;
-            text-align: center;
-            background: #f8fafc;
-          }
-          .st-metric-title {
-            font-size: 13.5px;
-            font-weight: 800;
-            color: #1e293b;
-          }
-          .st-metric-val {
-            margin-top: 6px;
-            font-size: 21px;
-            font-weight: 900;
-            color: #0b1e36;
-          }
-
+          .st-equip-pill { background: #0d2b49; color: #ffffff; font-size: 12.5px; font-weight: 800; padding: 5px 18px; border-radius: 999px; }
+          .st-equip-name { margin-top: 8px; font-size: 16px; font-weight: 800; color: #1e293b; }
+          .st-metrics-grid { margin-top: 16px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+          .st-metric-card { border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 13px 10px; text-align: center; background: #f8fafc; }
+          .st-metric-title { font-size: 13.5px; font-weight: 800; color: #1e293b; }
+          .st-metric-val { margin-top: 6px; font-size: 21px; font-weight: 900; color: #0b1e36; }
           .st-section { margin-top: 18px; }
-          .st-section-bar {
-            background: #0d2b49;
-            color: #ffffff;
-            font-size: 16px;
-            font-weight: 900;
-            padding: 10px 18px;
-            border-radius: 10px 10px 0 0;
-            border-left: 6px solid #c99b38;
-          }
-
-          .st-details-table {
-            width: 100%;
-            border-collapse: collapse;
-            table-layout: fixed;
-            border: 1.5px solid #cbd5e1;
-            border-top: 0;
-          }
-          .st-details-table td {
-            border: 1px solid #cbd5e1;
-            padding: 12px 16px;
-            text-align: center;
-            font-size: 15px;
-            font-weight: 700;
-            color: #1e293b;
-            background: #ffffff;
-          }
-          .st-details-table td strong {
-            font-weight: 900;
-            color: #0b1e36;
-          }
-
-          .st-net-banner {
-            margin-top: 18px;
-            background: #0d2b49;
-            border-top: 4px solid #c99b38;
-            border-bottom: 4px solid #c99b38;
-            border-radius: 12px;
-            padding: 15px 24px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-          }
-          .st-net-label {
-            font-size: 20px;
-            font-weight: 900;
-            color: #ffffff;
-          }
-          .st-net-amount {
-            font-size: 27px;
-            font-weight: 900;
-            color: #e2b857;
-          }
-
-          .st-tx-table {
-            width: 100%;
-            border-collapse: collapse;
-            table-layout: fixed;
-            border: 1.5px solid #cbd5e1;
-            border-top: 0;
-          }
-          .st-tx-table th {
-            background: #f1f5f9;
-            color: #0b1e36;
-            font-size: 14.5px;
-            font-weight: 900;
-            padding: 11px 8px;
-            border: 1px solid #cbd5e1;
-            text-align: center;
-          }
-          .st-tx-table td {
-            padding: 11px 8px;
-            border: 1px solid #cbd5e1;
-            text-align: center;
-            font-size: 14.5px;
-            font-weight: 700;
-            color: #0f172a;
-          }
-
-          .st-sign-grid {
-            margin-top: auto;
-            padding-top: 14px;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 22px;
-          }
-          .st-sign-box {
-            border: 1.5px solid #cbd5e1;
-            border-radius: 12px;
-            background: #f8fafc;
-            padding: 14px 20px 18px;
-            text-align: center;
-            min-height: 98px;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-          }
-          .st-sign-label {
-            font-size: 16px;
-            font-weight: 900;
-            color: #0b1e36;
-          }
-          .st-sign-line {
-            width: 68%;
-            margin: 32px auto 0;
-            border-bottom: 1.5px solid #94a3b8;
-          }
-
-          .st-footer {
-            height: 36px;
-            flex-shrink: 0;
-            background: #0d2b49;
-            border-top: 4px solid #c99b38;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #e2e8f0;
-            font-size: 12.5px;
-            font-weight: 700;
-          }
+          .st-section-bar { background: #0d2b49; color: #ffffff; font-size: 16px; font-weight: 900; padding: 10px 18px; border-radius: 10px 10px 0 0; border-left: 6px solid #c99b38; }
+          .st-details-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1.5px solid #cbd5e1; border-top: 0; }
+          .st-details-table td { border: 1px solid #cbd5e1; padding: 12px 16px; text-align: center; font-size: 15px; font-weight: 700; color: #1e293b; background: #ffffff; }
+          .st-details-table td strong { font-weight: 900; color: #0b1e36; }
+          .st-net-banner { margin-top: 18px; background: #0d2b49; border-top: 4px solid #c99b38; border-bottom: 4px solid #c99b38; border-radius: 12px; padding: 15px 24px; display: flex; align-items: center; justify-content: space-between; }
+          .st-net-label { font-size: 20px; font-weight: 900; color: #ffffff; }
+          .st-net-amount { font-size: 27px; font-weight: 900; color: #e2b857; }
+          .st-tx-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1.5px solid #cbd5e1; border-top: 0; }
+          .st-tx-table th { background: #f1f5f9; color: #0b1e36; font-size: 14.5px; font-weight: 900; padding: 11px 8px; border: 1px solid #cbd5e1; text-align: center; }
+          .st-tx-table td { padding: 11px 8px; border: 1px solid #cbd5e1; text-align: center; font-size: 14.5px; font-weight: 700; color: #0f172a; }
+          .st-sign-grid { margin-top: auto; padding-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+          .st-sign-box { border: 1.5px solid #cbd5e1; border-radius: 12px; background: #f8fafc; padding: 14px 20px 18px; text-align: center; min-height: 98px; display: flex; flex-direction: column; justify-content: space-between; }
+          .st-sign-label { font-size: 16px; font-weight: 900; color: #0b1e36; }
+          .st-sign-line { width: 68%; margin: 32px auto 0; border-bottom: 1.5px solid #94a3b8; }
+          .st-footer { height: 36px; flex-shrink: 0; background: #0d2b49; border-top: 4px solid #c99b38; display: flex; align-items: center; justify-content: center; color: #e2e8f0; font-size: 12.5px; font-weight: 700; }
         </style>
-
         <section data-bakr-driver-pdf-page="1" class="st-page" dir="rtl">
           ${renderHeader(1, headerSub)}
           <div class="st-body">${pageOneBody}</div>
@@ -1218,6 +1031,7 @@ export function DriversPage() {
       </div>
     `;
   }
+
   async function createDriverPdf(driver: Driver) {
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-12000px;top:0;width:794px;background:#fff;z-index:-1;';
@@ -2088,7 +1902,6 @@ export function DriversPage() {
                   </div>
                 </div>
 
-                {/* مؤشر نسبة السحب من الراتب */}
                 <div style={{ marginTop: 10 }}>
                   <div
                     style={{
@@ -2556,14 +2369,24 @@ export function DriversPage() {
                               {moneyText(entry.balanceAfter)}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            style={{ ...button, minHeight: 37, fontSize: 11 }}
-                            onClick={() => saveSettlementPdf(entry)}
-                          >
-                            📄 PDF
-                          </button>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              style={{ ...button, minHeight: 37, fontSize: 11, background: '#1e3a5f', borderColor: '#e5bd6b' }}
+                              onClick={() => setPreviewSettlement(entry)}
+                            >
+                              👁
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              style={{ ...button, minHeight: 37, fontSize: 11 }}
+                              onClick={() => saveSettlementPdf(entry, true)}
+                            >
+                              📄 PDF
+                            </button>
+                          </div>
                         </div>
                       ))}
                   </section>
@@ -2703,190 +2526,453 @@ export function DriversPage() {
         </div>
       )}
 
+      {/* نافذة معاينة كشف التصفية PDF */}
+      {previewSettlement && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="معاينة كشف تصفية حساب السائق"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10030,
+            background: 'rgba(2,8,18,0.94)',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <div
+            style={{
+              padding: '12px 14px',
+              background: '#0d2b49',
+              borderBottom: '2px solid #c99b38',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexShrink: 0,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 900, color: '#f5d076' }}>
+                👁 معاينة تصفية: {previewSettlement.driverName}
+              </div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 2 }}>
+                {periodText(previewSettlement.period)} • جاهز للحفظ أو المشاركة PDF
+              </div>
+            </div>
+            <button
+              type="button"
+              style={{ ...button, minHeight: 38, padding: '6px 14px', background: '#1e293b' }}
+              onClick={() => setPreviewSettlement(null)}
+            >
+              ✕ إغلاق
+            </button>
+          </div>
+          <div
+            style={{
+              flex: 1,
+              overflow: 'auto',
+              padding: '16px 8px',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'flex-start',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: 794,
+                overflowX: 'auto',
+                borderRadius: 12,
+                boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+              }}
+              dangerouslySetInnerHTML={{
+                __html: buildSettlementMarkup(previewSettlement),
+              }}
+            />
+          </div>
+          <div
+            style={{
+              padding: '10px 14px calc(env(safe-area-inset-bottom,0px) + 12px)',
+              background: '#08182b',
+              borderTop: '1px solid #284664',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 8,
+              flexShrink: 0,
+            }}
+          >
+            <button
+              type="button"
+              disabled={busy}
+              style={{ ...button, background: '#16466d', fontSize: 13 }}
+              onClick={() => saveSettlementPdf(previewSettlement, false)}
+            >
+              {busy ? 'جارٍ التجهيز...' : '⬇ حفظ PDF'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              style={{ ...button, background: '#123d2d', color: '#91f1b9', borderColor: '#388e5e', fontSize: 13 }}
+              onClick={() => saveSettlementPdf(previewSettlement, true)}
+            >
+              {busy ? 'جارٍ التجهيز...' : '↗ مشاركة PDF'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* نافذة تصفية حساب السائق بالتصميم الاحترافي الجديد */}
       {settlingId !== null &&
         (() => {
           const d = drivers.find((x) => x.id === settlingId);
           if (!d) return null;
-          const before = getRemaining(d),
-            deduction = safeMoney(absenceDeduction),
-            payout = safeMoney(paidNow);
+          const totalEarned = safeMoney(d.salary) + safeMoney(d.extraAmount);
+          const totalWithdrawn = getTotalWithdrawals(d);
+          const prevPaid = getSettledPayments(d);
+          const prevDeductions = getAbsenceDeductions(d);
+          const totalDeducted = totalWithdrawn + prevPaid + prevDeductions;
+          const before = getRemaining(d);
+          const deduction = safeMoney(absenceDeduction);
+          const payout = safeMoney(paidNow);
+          const after = before - payout - deduction;
+          const maxPay = Math.max(0, before);
+          const halfPay = Math.round(maxPay / 2);
+
           return (
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="تصفية حساب السائق"
               style={{
                 position: 'fixed',
                 inset: 0,
                 zIndex: 10000,
-                background: 'rgba(0,0,0,.78)',
-                overflowY: 'auto',
-                padding: '25px 10px',
-                display: 'grid',
-                placeItems: 'start center',
+                background: 'rgba(2, 8, 18, 0.85)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '10px',
               }}
             >
               <section
                 dir="rtl"
                 style={{
-                  ...panel,
-                  maxWidth: 540,
+                  maxWidth: 500,
                   width: '100%',
-                  boxSizing: 'border-box',
+                  maxHeight: '94vh',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  background: '#08182b',
                   border: '2px solid #d4a94b',
-                  background: '#0c2038',
-                  margin: 'auto',
+                  borderRadius: 22,
+                  overflow: 'hidden',
+                  boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
                 }}
               >
+                {/* الرأس العلوي */}
                 <div
                   style={{
+                    padding: '15px 16px 13px',
+                    background: 'linear-gradient(135deg, #102a47, #091a2e)',
+                    borderBottom: '1px solid rgba(212,169,75,0.28)',
                     display: 'flex',
-                    justifyContent: 'space-between',
                     alignItems: 'center',
-                    gap: 9,
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexShrink: 0,
                   }}
                 >
-                  <h2
-                    style={{
-                      fontSize: 21,
-                      margin: '0 0 12px',
-                      color: '#f6d079',
-                    }}
-                  >
-                    💰 تصفية حساب السائق
-                  </h2>
+                  <div>
+                    <h2 style={{ fontSize: 19, margin: 0, color: '#f6d079', fontWeight: 900 }}>
+                      💰 تصفية حساب السائق
+                    </h2>
+                    <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 4 }}>
+                      {d.name} • {d.equipment || 'بدون معدة'} • {periodText(currentPeriod())}
+                    </div>
+                  </div>
                   <button
-                    style={{ ...button, minHeight: 35 }}
+                    type="button"
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: '50%',
+                      border: '1px solid #3c5674',
+                      background: '#0b2036',
+                      color: '#f8fafc',
+                      fontSize: 15,
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
                     onClick={() => setSettlingId(null)}
                   >
                     ✕
                   </button>
                 </div>
-                <p style={{ fontSize: 13, color: '#cbd5e1' }}>
-                  {d.name} • {d.equipment || 'بدون معدة'} •{' '}
-                  {periodText(currentPeriod())}
-                </p>
-                <div
-                  style={{
-                    background: '#071728',
-                    padding: 13,
-                    borderRadius: 14,
-                    lineHeight: 2.4,
-                    fontSize: 13,
-                  }}
-                >
-                  <div>
-                    الراتب الأساسي:{' '}
-                    <strong>{moneyText(safeMoney(d.salary))}</strong>
-                  </div>
-                  <div>
-                    الإضافي:{' '}
-                    <strong>{moneyText(safeMoney(d.extraAmount))}</strong>
-                  </div>
-                  <div>
-                    إجمالي السلف والحركات المحسوبة:{' '}
-                    <strong>{moneyText(getTotalWithdrawals(d))}</strong>
-                  </div>
-                  <div>
-                    دفعات تسوية سابقة:{' '}
-                    <strong>{moneyText(getSettledPayments(d))}</strong>
-                  </div>
-                  <div>
-                    خصومات غياب سابقة:{' '}
-                    <strong>{moneyText(getAbsenceDeductions(d))}</strong>
-                  </div>
+
+                {/* المحتوى القابل للتمرير */}
+                <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px' }}>
+                  {/* بطاقة الخلاصة الرقمية */}
                   <div
                     style={{
-                      color: '#66e0a3',
-                      fontWeight: 900,
-                      fontSize: 17,
+                      background: '#0d2239',
+                      border: '1px solid #294460',
+                      borderTop: '3px solid #d4a94b',
+                      borderRadius: 16,
+                      padding: 12,
+                      marginBottom: 14,
                     }}
                   >
-                    المتبقي الحالي: {moneyText(before)}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                      <div
+                        style={{
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          border: '1px solid rgba(52, 211, 153, 0.3)',
+                          borderRadius: 12,
+                          padding: '10px 10px',
+                          textAlign: 'center',
+                        }}
+                      >
+                        <div style={{ fontSize: 11, color: '#a7f3d0', fontWeight: 700 }}>المستحق له</div>
+                        <div style={{ fontSize: 18, color: '#34d399', fontWeight: 900, marginTop: 4 }}>
+                          {moneyText(totalEarned)}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
+                          أساسي {englishNumber(d.salary)} + إضافي {englishNumber(d.extraAmount)}
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          background: 'rgba(239, 68, 68, 0.08)',
+                          border: '1px solid rgba(248, 113, 113, 0.3)',
+                          borderRadius: 12,
+                          padding: '10px 10px',
+                          textAlign: 'center',
+                        }}
+                      >
+                        <div style={{ fontSize: 11, color: '#fecaca', fontWeight: 700 }}>المخصوم / السلف</div>
+                        <div style={{ fontSize: 18, color: '#f87171', fontWeight: 900, marginTop: 4 }}>
+                          {moneyText(totalDeducted)}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
+                          سلف {englishNumber(totalWithdrawn)} • دفعات {englishNumber(prevPaid + prevDeductions)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        marginTop: 10,
+                        background: '#063a2d',
+                        border: '1px solid #10b981',
+                        borderRadius: 12,
+                        padding: '10px 14px',
+                        textAlign: 'center',
+                        fontSize: 17,
+                        fontWeight: 900,
+                        color: '#a7f3d0',
+                      }}
+                    >
+                      المتبقي الحالي: {moneyText(before)}
+                    </div>
+                  </div>
+
+                  {/* خانة دفعة الآن + أزرار الدفع السريع */}
+                  <label style={{ display: 'block', fontSize: 13, fontWeight: 800, color: '#e2e8f0' }}>
+                    مبلغ دفعة الراتب الآن *
+                    <input
+                      style={{ ...field, marginTop: 6, fontSize: 17, fontWeight: 900, textAlign: 'center' }}
+                      inputMode="decimal"
+                      type="number"
+                      min="0"
+                      value={paidNow}
+                      placeholder="0"
+                      onChange={(e) => setPaidNow(e.target.value)}
+                    />
+                  </label>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.75fr', gap: 7, marginTop: 8 }}>
+                    <button
+                      type="button"
+                      style={{
+                        minHeight: 36,
+                        borderRadius: 999,
+                        border: '1px solid #d4a94b',
+                        background: payout === maxPay && maxPay > 0 ? 'rgba(212,169,75,0.22)' : '#0d2239',
+                        color: '#f6d079',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setPaidNow(String(maxPay))}
+                    >
+                      كامل ({englishNumber(maxPay)})
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        minHeight: 36,
+                        borderRadius: 999,
+                        border: '1px solid #3c5674',
+                        background: payout === halfPay && halfPay > 0 ? 'rgba(212,169,75,0.18)' : '#0d2239',
+                        color: '#cbd5e1',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setPaidNow(String(halfPay))}
+                    >
+                      نصف ({englishNumber(halfPay)})
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        minHeight: 36,
+                        borderRadius: 999,
+                        border: '1px solid #3c5674',
+                        background: '#0d2239',
+                        color: '#94a3b8',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setPaidNow('0')}
+                    >
+                      مسح (0)
+                    </button>
+                  </div>
+
+                  {/* خصم غياب + ملاحظات */}
+                  <label style={{ display: 'block', marginTop: 13, fontSize: 12, color: '#cbd5e1', fontWeight: 700 }}>
+                    خصم غياب متفق عليه (اختياري)
+                    <input
+                      style={{ ...field, marginTop: 6 }}
+                      inputMode="decimal"
+                      type="number"
+                      min="0"
+                      value={absenceDeduction}
+                      placeholder="0"
+                      onChange={(e) => setAbsenceDeduction(e.target.value)}
+                    />
+                  </label>
+
+                  <label style={{ display: 'block', marginTop: 11, fontSize: 12, color: '#cbd5e1', fontWeight: 700 }}>
+                    ملاحظات التصفية (اختياري)
+                    <input
+                      style={{ ...field, marginTop: 6 }}
+                      value={settlementNote}
+                      onChange={(e) => setSettlementNote(e.target.value)}
+                      placeholder="سبب الدفعة أو ملاحظة قصيرة"
+                    />
+                  </label>
+
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 9, lineHeight: 1.5 }}>
+                    ⓘ تم اقتراح كامل المتبقي تلقائياً، ولن يُسجّل الدفع قبل الضغط على «تأكيد وحفظ التصفية».
                   </div>
                 </div>
-                <p
-                  style={{
-                    fontSize: 11,
-                    color: '#f6c77c',
-                    lineHeight: 1.8,
-                  }}
-                >
-                  لن نخصم أيام الغياب تلقائيًا. أدخل قيمة الخصم بنفسك عند
-                  الموافقة على تسوية الغياب.
-                </p>
-                <p
-                  style={{
-                    fontSize: 11,
-                    color: '#a9d7c8',
-                    margin: '12px 0 -4px',
-                  }}
-                >
-                  💡 تم اقتراح كامل المتبقي تلقائيًا، ويمكنك تغيير مبلغ الدفعة.
-                  لن يُسجّل الدفع قبل الضغط على «تأكيد وحفظ التصفية».
-                </p>
-                <label style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-                  مبلغ دفعة الراتب الآن
-                  <input
-                    style={{ ...field, marginTop: 6 }}
-                    inputMode="decimal"
-                    type="number"
-                    min="0"
-                    value={paidNow}
-                    placeholder="0"
-                    onChange={(e) => setPaidNow(e.target.value)}
-                  />
-                </label>
-                <label style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-                  خصم غياب متفق عليه (اختياري)
-                  <input
-                    style={{ ...field, marginTop: 6 }}
-                    inputMode="decimal"
-                    type="number"
-                    min="0"
-                    value={absenceDeduction}
-                    placeholder="0"
-                    onChange={(e) => setAbsenceDeduction(e.target.value)}
-                  />
-                </label>
-                <label style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-                  ملاحظات التصفية
-                  <textarea
-                    style={{ ...field, marginTop: 6, minHeight: 65 }}
-                    value={settlementNote}
-                    onChange={(e) => setSettlementNote(e.target.value)}
-                    placeholder="سبب الدفعة أو ملاحظة"
-                  />
-                </label>
+
+                {/* الشريط السفلي الثابت */}
                 <div
                   style={{
-                    background: '#063a2d',
-                    color: '#abf9ce',
-                    borderRadius: 13,
-                    padding: 14,
-                    fontWeight: 900,
-                    margin: '14px 0',
+                    padding: '12px 16px 14px',
+                    background: '#061322',
+                    borderTop: '2px solid #d4a94b',
+                    flexShrink: 0,
                   }}
                 >
-                  المتبقي بعد التصفية:{' '}
-                  {moneyText(before - payout - deduction)}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 10,
+                    }}
+                  >
+                    <span style={{ fontSize: 13, color: '#e2e8f0', fontWeight: 800 }}>
+                      المتبقي بعد التصفية:
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 19,
+                        fontWeight: 900,
+                        color: after < 0 ? '#f87171' : '#34d399',
+                      }}
+                    >
+                      {moneyText(after)}
+                    </span>
+                  </div>
+
+                  {/* أزرار المعاينة والمشاركة PDF */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, marginBottom: 8 }}>
+                    <button
+                      type="button"
+                      style={{
+                        ...button,
+                        minHeight: 39,
+                        fontSize: 12,
+                        background: '#163859',
+                        borderColor: '#caa24c',
+                        color: '#f6d68f',
+                      }}
+                      onClick={() => setPreviewSettlement(buildDraftSettlement(d))}
+                    >
+                      👁 معاينة PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      style={{
+                        ...button,
+                        minHeight: 39,
+                        fontSize: 12,
+                        background: '#173c38',
+                        borderColor: '#388e5e',
+                        color: '#91f1b9',
+                      }}
+                      onClick={() => saveSettlementPdf(buildDraftSettlement(d), true)}
+                    >
+                      {busy ? 'جارٍ التجهيز...' : '↗ مشاركة PDF'}
+                    </button>
+                  </div>
+
+                  {/* زر الحفظ الرئيسي + واتساب */}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      style={{
+                        ...button,
+                        flex: 1,
+                        minHeight: 48,
+                        background: 'linear-gradient(130deg,#f9dd88,#be8b34)',
+                        border: 0,
+                        color: '#122035',
+                        fontSize: 15,
+                        fontWeight: 900,
+                      }}
+                      onClick={() => confirmSettlement(d)}
+                    >
+                      تأكيد وحفظ التصفية
+                    </button>
+                    <button
+                      type="button"
+                      title="إرسال عبر واتساب"
+                      style={{
+                        ...button,
+                        width: 48,
+                        minHeight: 48,
+                        padding: 0,
+                        background: '#16a34a',
+                        borderColor: '#22c55e',
+                        fontSize: 20,
+                      }}
+                      onClick={() => shareDriverOnWhatsApp(d)}
+                    >
+                      💬
+                    </button>
+                  </div>
                 </div>
-                <button
-                  style={{
-                    ...button,
-                    width: '100%',
-                    background: 'linear-gradient(130deg,#f9dd88,#be8b34)',
-                    border: 0,
-                    color: '#122035',
-                    fontSize: 16,
-                  }}
-                  onClick={() => confirmSettlement(d)}
-                >
-                  💾 تأكيد وحفظ التصفية
-                </button>
-                <button
-                  style={{ ...button, width: '100%', marginTop: 8 }}
-                  onClick={() => setSettlingId(null)}
-                >
-                  إلغاء
-                </button>
               </section>
             </div>
           );
