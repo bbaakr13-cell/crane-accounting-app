@@ -93,7 +93,7 @@ type MonthLockRecord = {
 const HACEN_FONT_NAME = 'HacenEgypt';
 const PUBLIC_BASE = import.meta.env.BASE_URL || '/';
 const HACEN_FONT_URL = `${PUBLIC_BASE}hacen-egypt.ttf`;
-const MONTHLY_HEADER_URL = `${PUBLIC_BASE}monthly-header.png`;
+const VIP_BANNER_URL = `${PUBLIC_BASE}vip-header-banner.png`;
 
 const PDF_WIDTH = 794;
 const PDF_HEIGHT = 1123;
@@ -173,6 +173,7 @@ function roundedRect(
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(`تعذر تحميل الصورة: ${src}`));
     img.src = src;
@@ -887,9 +888,8 @@ export function MonthlyDetailPage() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, PDF_WIDTH, PDF_HEIGHT);
 
-    const NAVY = '#071c35';
-    const NAVY_LIGHT = '#102e52';
-    const GOLD = '#d4a94b';
+    const NAVY = '#051324';
+    const GOLD = '#c9a24b';
     const GOLD_LIGHT = '#e8ba61';
 
     const drawArabic = (
@@ -909,119 +909,42 @@ export function MonthlyDetailPage() {
       ctx.fillText(String(text || ''), x, y);
     };
 
-    // ===== 1. الترويسة العلوية الكحلية مع الخطوط الذهبية والكرين =====
-    const headerH = 152;
-    const headerGrad = ctx.createLinearGradient(0, 0, PDF_WIDTH, headerH);
-    headerGrad.addColorStop(0, NAVY_LIGHT);
-    headerGrad.addColorStop(0.55, NAVY);
-    headerGrad.addColorStop(1, '#051529');
-    ctx.fillStyle = headerGrad;
-    ctx.fillRect(0, 0, PDF_WIDTH, headerH);
-
-    // لمسة خطوط هندسية ذهبية مائلة
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(PDF_WIDTH * 0.48, 0);
-    ctx.lineTo(PDF_WIDTH * 0.52, 0);
-    ctx.lineTo(PDF_WIDTH * 0.41, headerH);
-    ctx.lineTo(PDF_WIDTH * 0.37, headerH);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(212, 169, 75, 0.16)';
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(PDF_WIDTH * 0.53, 0);
-    ctx.lineTo(PDF_WIDTH * 0.538, 0);
-    ctx.lineTo(PDF_WIDTH * 0.428, headerH);
-    ctx.lineTo(PDF_WIDTH * 0.42, headerH);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(232, 186, 97, 0.38)';
-    ctx.fill();
-    ctx.restore();
-
-    // شريط ذهبي أسفل الترويسة
-    ctx.fillStyle = GOLD;
-    ctx.fillRect(0, headerH - 5, PDF_WIDTH, 5);
-
-    // صورة الكرين على اليسار بالكامل بدون قص
-    const craneSources = [`${PUBLIC_BASE}vip-sany-crane.webp`, MONTHLY_HEADER_URL];
-    for (const src of craneSources) {
-      try {
-        const img = await loadImage(src);
-        const maxW = 340;
-        const maxH = headerH - 12;
-        const ratio = Math.min(maxW / img.width, maxH / img.height);
-        const drawW = img.width * ratio;
-        const drawH = img.height * ratio;
-        ctx.drawImage(img, 18, headerH - 6 - drawH, drawW, drawH);
-        break;
-      } catch {
-        // يجرب المصدر التالي تلقائياً
-      }
+    // ===== 1. الترويسة العلوية الجاهزة (vip-header-banner.png) =====
+    const headerH = 195;
+    try {
+      const bannerImg = await loadImage(VIP_BANNER_URL);
+      ctx.drawImage(bannerImg, 0, 0, PDF_WIDTH, headerH);
+    } catch {
+      ctx.fillStyle = NAVY;
+      ctx.fillRect(0, 0, PDF_WIDTH, headerH);
+      drawArabic('BAKR PRO', PDF_WIDTH / 2, headerH / 2 - 12, 34, '#ffffff', 700);
+      drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, headerH / 2 + 24, 18, GOLD_LIGHT, 700);
     }
-
-    // الشعار والنصوص يميناً
-    ctx.direction = 'ltr';
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'right';
-    const rightEdge = PDF_WIDTH - 28;
-
-    ctx.font = '900 34px Arial';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('BAKR', rightEdge - 78, 44);
-    ctx.fillStyle = GOLD_LIGHT;
-    ctx.fillText('PRO', rightEdge, 44);
-
-    ctx.font = '800 12px Arial';
-    ctx.fillStyle = GOLD_LIGHT;
-    ctx.fillText('BAKR ALMASBHI', rightEdge, 68);
-
-    drawArabic('إدارة معداتك .. نحو نجاح أكبر • HEAVY EQUIPMENT MANAGEMENT', rightEdge, 92, 12, '#e2e8f0', 700, 'right');
-
-    // شارات مميزة صغيرة
-    const badges = ['حسابات دقيقة', 'إدارة سهلة', 'تنظيم أفضل'];
-    let bx = rightEdge;
-    badges.forEach(label => {
-      const bw = 74;
-      bx -= bw;
-      roundedRect(ctx, bx, 106, bw, 19, 9);
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(212,169,75,0.45)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-      drawArabic(label, bx + bw / 2, 115.5, 9.5, '#f1f5f9', 700, 'center');
-      bx -= 8;
-    });
-
-    ctx.direction = 'ltr';
-    ctx.textAlign = 'right';
-    ctx.font = '800 11px Arial';
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText('0558995962  |  BAKR ALMASBHI', rightEdge, 136);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(0, headerH - 4, PDF_WIDTH, 4);
 
     // ===== 2. شريط العنوان =====
-    const titleW = 320;
-    const titleH = 44;
+    const titleW = 350;
+    const titleH = 46;
     const titleX = (PDF_WIDTH - titleW) / 2;
-    const titleY = 164;
+    const titleY = 207;
     roundedRect(ctx, titleX, titleY, titleW, titleH, 10);
     ctx.fillStyle = NAVY;
     ctx.fill();
     ctx.fillStyle = GOLD;
     ctx.fillRect(titleX + 14, titleY + titleH - 3.5, titleW - 28, 3.5);
-    drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, titleY + 16, 19, '#ffffff', 700);
+    drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, titleY + 17, 21, '#ffffff', 700);
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
-    ctx.font = '700 9.5px Arial';
+    ctx.font = '700 10px Arial';
     ctx.fillStyle = GOLD_LIGHT;
-    ctx.fillText('MONTHLY ACCOUNT STATEMENT', PDF_WIDTH / 2, titleY + 33);
+    ctx.fillText('MONTHLY ACCOUNT STATEMENT', PDF_WIDTH / 2, titleY + 35);
 
     // ===== 3. شريط البيانات (المعدة | الشهر | السنة) =====
-    const infoX = 24;
-    const infoY = 218;
-    const infoW = PDF_WIDTH - 48;
-    const infoH = 38;
+    const infoX = 22;
+    const infoY = 262;
+    const infoW = PDF_WIDTH - 44;
+    const infoH = 40;
     roundedRect(ctx, infoX, infoY, infoW, infoH, 9);
     ctx.fillStyle = '#f8fafc';
     ctx.fill();
@@ -1029,7 +952,6 @@ export function MonthlyDetailPage() {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // فواصل داخلية
     const col1W = infoW * 0.42;
     const col2W = infoW * 0.32;
     ctx.strokeStyle = '#cbd5e1';
@@ -1040,16 +962,16 @@ export function MonthlyDetailPage() {
     ctx.lineTo(infoX + infoW - col1W - col2W, infoY + infoH - 6);
     ctx.stroke();
 
-    drawArabic(`المعدة: ${displayEquipmentName}`, infoX + infoW - col1W / 2, infoY + infoH / 2, 13.5, NAVY, 700);
-    drawArabic(`الشهر: ${monthNames[month]}`, infoX + infoW - col1W - col2W / 2, infoY + infoH / 2, 13.5, NAVY, 700);
-    drawArabic(`السنة: ${year}`, infoX + (infoW - col1W - col2W) / 2, infoY + infoH / 2, 13.5, NAVY, 700);
+    drawArabic(`المعدة: ${displayEquipmentName}`, infoX + infoW - col1W / 2, infoY + infoH / 2, 16, NAVY, 700);
+    drawArabic(`الشهر: ${monthNames[month]}`, infoX + infoW - col1W - col2W / 2, infoY + infoH / 2, 16, NAVY, 700);
+    drawArabic(`السنة: ${year}`, infoX + (infoW - col1W - col2W) / 2, infoY + infoH / 2, 16, NAVY, 700);
 
     // ===== 4. الجدول اليومي (1 إلى 31) =====
-    const tableX = 24;
-    const tableY = 266;
-    const tableW = PDF_WIDTH - 48;
-    const headH = 31;
-    const summaryY = 1004;
+    const tableX = 22;
+    const tableY = 310;
+    const tableW = PDF_WIDTH - 44;
+    const headH = 34;
+    const summaryY = 1002;
     const rowH = (summaryY - tableY - headH - 8) / 31;
 
     const cols = [
@@ -1079,7 +1001,7 @@ export function MonthlyDetailPage() {
         c.label,
         c.x + c.w / 2,
         tableY + headH / 2,
-        12.5,
+        14.5,
         c.key === 'day' ? GOLD_LIGHT : '#ffffff',
         700
       );
@@ -1133,15 +1055,15 @@ export function MonthlyDetailPage() {
                 ? '#b91c1c'
                 : c.key === 'trip'
                   ? '#15803d'
-                  : '#1e293b';
-          drawArabic(value, c.x + c.w / 2, y + rowH / 2, c.key === 'day' ? 11 : 12.5, textColor, 700);
+                  : '#0f172a';
+          drawArabic(value, c.x + c.w / 2, y + rowH / 2, c.key === 'day' ? 12 : 14, textColor, 700);
         }
       });
     }
 
     // إطار خارجي كحلي للجدول
     ctx.strokeStyle = NAVY;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(tableX, tableY, tableW, headH + rowH * 31);
 
     // ===== 5. بطاقات الملخص السفلي الأربع =====
@@ -1153,19 +1075,19 @@ export function MonthlyDetailPage() {
     ];
 
     const sg = 10;
-    const sw = (PDF_WIDTH - 48 - sg * 3) / 4;
-    const sh = 62;
+    const sw = (PDF_WIDTH - 44 - sg * 3) / 4;
+    const sh = 66;
 
     cards.forEach((c, i) => {
-      const x = PDF_WIDTH - 24 - sw - i * (sw + sg);
+      const x = PDF_WIDTH - 22 - sw - i * (sw + sg);
       roundedRect(ctx, x, summaryY, sw, sh, 10);
       ctx.fillStyle = c.bg;
       ctx.fill();
       ctx.strokeStyle = c.border;
       ctx.lineWidth = i === 3 ? 2 : 1.3;
       ctx.stroke();
-      drawArabic(c.label, x + sw / 2, summaryY + 20, 12, c.titleColor, 700);
-      drawArabic(c.value, x + sw / 2, summaryY + 44, 16, c.valColor, 700);
+      drawArabic(c.label, x + sw / 2, summaryY + 21, 14, c.titleColor, 700);
+      drawArabic(c.value, x + sw / 2, summaryY + 46, 18, c.valColor, 700);
     });
 
     // ===== 6. التذييل الرسمي =====
@@ -1181,18 +1103,18 @@ export function MonthlyDetailPage() {
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 12px Arial';
-    ctx.fillText('0558995962', 24, footerY + footerH / 2 + 1);
+    ctx.font = '800 12.5px Arial';
+    ctx.fillText('0558995962', 22, footerY + footerH / 2 + 1);
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#cbd5e1';
-    ctx.font = '700 10px Arial';
+    ctx.font = '700 10.5px Arial';
     ctx.fillText(`BAKR ALMASBHI © ${year} - All Rights Reserved`, PDF_WIDTH / 2, footerY + footerH / 2 + 1);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = GOLD_LIGHT;
-    ctx.font = '900 12px Arial';
-    ctx.fillText('BAKR PRO', PDF_WIDTH - 24, footerY + footerH / 2 + 1);
+    ctx.font = '900 12.5px Arial';
+    ctx.fillText('BAKR PRO', PDF_WIDTH - 22, footerY + footerH / 2 + 1);
 
     const imageData = canvas.toDataURL('image/png');
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: false });
