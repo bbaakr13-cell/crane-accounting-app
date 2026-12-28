@@ -4,6 +4,7 @@ import {
   Download,
   Share2,
   MessageCircle,
+  Eye,
   Lock,
   Unlock,
   Camera,
@@ -235,6 +236,7 @@ export function MonthlyDetailPage() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [creatingPdf, setCreatingPdf] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [externalExpenses, setExternalExpenses] = useState<ExternalExpenseRecord[]>([]);
   const [linkedTrips, setLinkedTrips] = useState<LinkedTripRecord[]>(readLinkedTrips);
   const [rowsLoaded, setRowsLoaded] = useState(false);
@@ -909,10 +911,11 @@ export function MonthlyDetailPage() {
       ctx.fillText(String(text || ''), x, y);
     };
 
-    // ===== 1. الترويسة العلوية الجاهزة (vip-header-banner.png) =====
-    const headerH = 195;
+    // ===== 1. الترويسة العلوية الجاهزة (بنسبة أبعادها الطبيعية بدون أي تمطيط) =====
+    let headerH = 225;
     try {
       const bannerImg = await loadImage(VIP_BANNER_URL);
+      headerH = Math.round((PDF_WIDTH * bannerImg.height) / bannerImg.width);
       ctx.drawImage(bannerImg, 0, 0, PDF_WIDTH, headerH);
     } catch {
       ctx.fillStyle = NAVY;
@@ -925,26 +928,26 @@ export function MonthlyDetailPage() {
 
     // ===== 2. شريط العنوان =====
     const titleW = 350;
-    const titleH = 46;
+    const titleH = 44;
     const titleX = (PDF_WIDTH - titleW) / 2;
-    const titleY = 207;
+    const titleY = headerH + 8;
     roundedRect(ctx, titleX, titleY, titleW, titleH, 10);
     ctx.fillStyle = NAVY;
     ctx.fill();
     ctx.fillStyle = GOLD;
     ctx.fillRect(titleX + 14, titleY + titleH - 3.5, titleW - 28, 3.5);
-    drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, titleY + 17, 21, '#ffffff', 700);
+    drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, titleY + 16, 20, '#ffffff', 700);
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
-    ctx.font = '700 10px Arial';
+    ctx.font = '700 9.5px Arial';
     ctx.fillStyle = GOLD_LIGHT;
-    ctx.fillText('MONTHLY ACCOUNT STATEMENT', PDF_WIDTH / 2, titleY + 35);
+    ctx.fillText('MONTHLY ACCOUNT STATEMENT', PDF_WIDTH / 2, titleY + 33);
 
     // ===== 3. شريط البيانات (المعدة | الشهر | السنة) =====
     const infoX = 22;
-    const infoY = 262;
+    const infoY = titleY + titleH + 8;
     const infoW = PDF_WIDTH - 44;
-    const infoH = 40;
+    const infoH = 38;
     roundedRect(ctx, infoX, infoY, infoW, infoH, 9);
     ctx.fillStyle = '#f8fafc';
     ctx.fill();
@@ -968,9 +971,9 @@ export function MonthlyDetailPage() {
 
     // ===== 4. الجدول اليومي (1 إلى 31) =====
     const tableX = 22;
-    const tableY = 310;
+    const tableY = infoY + infoH + 8;
     const tableW = PDF_WIDTH - 44;
-    const headH = 34;
+    const headH = 32;
     const summaryY = 1002;
     const rowH = (summaryY - tableY - headH - 8) / 31;
 
@@ -1056,7 +1059,7 @@ export function MonthlyDetailPage() {
                 : c.key === 'trip'
                   ? '#15803d'
                   : '#0f172a';
-          drawArabic(value, c.x + c.w / 2, y + rowH / 2, c.key === 'day' ? 12 : 14, textColor, 700);
+          drawArabic(value, c.x + c.w / 2, y + rowH / 2, c.key === 'day' ? 11.5 : 13.5, textColor, 700);
         }
       });
     }
@@ -1144,6 +1147,21 @@ export function MonthlyDetailPage() {
       directory: Directory.Cache,
     });
     return result.uri;
+  }
+
+  async function handlePreview() {
+    if (!equipmentId) return alert('اختر المعدة أولاً');
+    try {
+      setCreatingPdf(true);
+      const blob = await createPdfBlob();
+      const url = URL.createObjectURL(blob);
+      setPreviewUrl(url);
+    } catch (e) {
+      console.error(e);
+      alert('تعذر عرض المعاينة');
+    } finally {
+      setCreatingPdf(false);
+    }
   }
 
   async function handlePdf() {
@@ -1343,12 +1361,54 @@ export function MonthlyDetailPage() {
           </table>
         </div>
 
-        <div style={{ marginTop: 18, display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
-          <button onClick={handlePdf} disabled={creatingPdf} style={{ ...buttonStyle, background: '#2563eb' }}><Download size={18} />{creatingPdf ? 'جاري...' : 'حفظ PDF'}</button>
-          <button onClick={handleShare} disabled={creatingPdf} style={{ ...buttonStyle, background: '#7c3aed' }}><Share2 size={18} />مشاركة</button>
-          <button onClick={handleWhatsApp} style={{ ...buttonStyle, background: '#16a34a' }}><MessageCircle size={18} />واتساب</button>
+        <div style={{ marginTop: 18, display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 6 }}>
+          <button onClick={handlePreview} disabled={creatingPdf} style={{ ...buttonStyle, background: '#475569', fontSize: 13 }}>
+            <Eye size={17} />{creatingPdf ? '...' : 'معاينة'}
+          </button>
+          <button onClick={handlePdf} disabled={creatingPdf} style={{ ...buttonStyle, background: '#2563eb', fontSize: 13 }}>
+            <Download size={17} />{creatingPdf ? '...' : 'حفظ PDF'}
+          </button>
+          <button onClick={handleShare} disabled={creatingPdf} style={{ ...buttonStyle, background: '#7c3aed', fontSize: 13 }}>
+            <Share2 size={17} />مشاركة
+          </button>
+          <button onClick={handleWhatsApp} style={{ ...buttonStyle, background: '#16a34a', fontSize: 13 }}>
+            <MessageCircle size={17} />واتساب
+          </button>
         </div>
       </div>
+
+      {previewUrl && (
+        <div
+          dir="rtl"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(2,6,23,.92)',
+            display: 'flex',
+            flexDirection: 'column',
+            padding: 12,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <span style={{ fontWeight: 900, fontSize: 17, color: '#fff' }}>معاينة كشف الحساب الشهري</span>
+            <button
+              onClick={() => {
+                URL.revokeObjectURL(previewUrl);
+                setPreviewUrl(null);
+              }}
+              style={{ ...buttonStyle, background: '#dc2626', padding: '8px 14px', fontSize: 13 }}
+            >
+              <X size={18} /> إغلاق
+            </button>
+          </div>
+          <iframe
+            src={previewUrl}
+            title="معاينة PDF"
+            style={{ width: '100%', flex: 1, borderRadius: 12, border: '1px solid #334155', background: '#fff' }}
+          />
+        </div>
+      )}
 
       {importOpen && (
         <div dir="rtl" style={{ position: 'fixed', inset: 0, zIndex: 99999, background: 'rgba(2,6,23,.88)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
