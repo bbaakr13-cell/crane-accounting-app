@@ -872,7 +872,8 @@ export function MonthlyDetailPage() {
     }
   }
 
-  async function createPdfBlob() {
+  // ===== دالة توليد الصورة عالية الدقة (تُستخدم للمعاينة الفورية وتوليد PDF) =====
+  async function createPdfImageData() {
     try {
       await document.fonts.load(`400 20px "${HACEN_FONT_NAME}"`);
       await document.fonts.load(`700 20px "${HACEN_FONT_NAME}"`);
@@ -882,7 +883,7 @@ export function MonthlyDetailPage() {
     canvas.width = PDF_WIDTH * PDF_SCALE;
     canvas.height = PDF_HEIGHT * PDF_SCALE;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('تعذر إنشاء PDF');
+    if (!ctx) throw new Error('تعذر إنشاء المعاينة');
 
     ctx.scale(PDF_SCALE, PDF_SCALE);
 
@@ -911,20 +912,28 @@ export function MonthlyDetailPage() {
       ctx.fillText(String(text || ''), x, y);
     };
 
-    // ===== 1. الترويسة العلوية الجاهزة (بنسبة أبعادها الطبيعية بدون أي تمطيط) =====
-    let headerH = 225;
+    // ===== 1. الترويسة العلوية الجاهزة (بنفس عرض الجدول تماماً وبدون تمطيط) =====
+    const bannerX = 22;
+    const bannerY = 12;
+    const bannerW = PDF_WIDTH - 44; // نفس عرض الجدول بالضبط
+    let bannerH = 190;
+
     try {
       const bannerImg = await loadImage(VIP_BANNER_URL);
-      headerH = Math.round((PDF_WIDTH * bannerImg.height) / bannerImg.width);
-      ctx.drawImage(bannerImg, 0, 0, PDF_WIDTH, headerH);
+      bannerH = Math.round((bannerW * bannerImg.height) / bannerImg.width);
+      ctx.save();
+      roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 12);
+      ctx.clip();
+      ctx.drawImage(bannerImg, bannerX, bannerY, bannerW, bannerH);
+      ctx.restore();
     } catch {
+      roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 12);
       ctx.fillStyle = NAVY;
-      ctx.fillRect(0, 0, PDF_WIDTH, headerH);
-      drawArabic('BAKR PRO', PDF_WIDTH / 2, headerH / 2 - 12, 34, '#ffffff', 700);
-      drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, headerH / 2 + 24, 18, GOLD_LIGHT, 700);
+      ctx.fill();
+      drawArabic('BAKR PRO', PDF_WIDTH / 2, bannerY + bannerH / 2 - 12, 30, '#ffffff', 700);
+      drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, bannerY + bannerH / 2 + 20, 16, GOLD_LIGHT, 700);
     }
-    ctx.fillStyle = GOLD;
-    ctx.fillRect(0, headerH - 4, PDF_WIDTH, 4);
+    const headerH = bannerY + bannerH;
 
     // ===== 2. شريط العنوان =====
     const titleW = 350;
@@ -1119,7 +1128,11 @@ export function MonthlyDetailPage() {
     ctx.font = '900 12.5px Arial';
     ctx.fillText('BAKR PRO', PDF_WIDTH - 22, footerY + footerH / 2 + 1);
 
-    const imageData = canvas.toDataURL('image/png');
+    return canvas.toDataURL('image/png');
+  }
+
+  async function createPdfBlob() {
+    const imageData = await createPdfImageData();
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: false });
     pdf.addImage(imageData, 'PNG', 0, 0, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight(), undefined, 'NONE');
     return pdf.output('blob');
@@ -1153,9 +1166,8 @@ export function MonthlyDetailPage() {
     if (!equipmentId) return alert('اختر المعدة أولاً');
     try {
       setCreatingPdf(true);
-      const blob = await createPdfBlob();
-      const url = URL.createObjectURL(blob);
-      setPreviewUrl(url);
+      const imageData = await createPdfImageData();
+      setPreviewUrl(imageData);
     } catch (e) {
       console.error(e);
       alert('تعذر عرض المعاينة');
@@ -1393,20 +1405,26 @@ export function MonthlyDetailPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
             <span style={{ fontWeight: 900, fontSize: 17, color: '#fff' }}>معاينة كشف الحساب الشهري</span>
             <button
-              onClick={() => {
-                URL.revokeObjectURL(previewUrl);
-                setPreviewUrl(null);
-              }}
+              onClick={() => setPreviewUrl(null)}
               style={{ ...buttonStyle, background: '#dc2626', padding: '8px 14px', fontSize: 13 }}
             >
               <X size={18} /> إغلاق
             </button>
           </div>
-          <iframe
-            src={previewUrl}
-            title="معاينة PDF"
-            style={{ width: '100%', flex: 1, borderRadius: 12, border: '1px solid #334155', background: '#fff' }}
-          />
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: 4 }}>
+            <img
+              src={previewUrl}
+              alt="معاينة كشف الحساب"
+              style={{
+                width: '100%',
+                maxWidth: 794,
+                height: 'auto',
+                borderRadius: 10,
+                border: '1px solid #334155',
+                background: '#fff',
+              }}
+            />
+          </div>
         </div>
       )}
 
