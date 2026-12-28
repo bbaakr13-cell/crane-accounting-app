@@ -912,40 +912,51 @@ export function MonthlyDetailPage() {
       ctx.fillText(String(text || ''), x, y);
     };
 
-    // ===== 1. الترويسة العلوية الجاهزة (هوامش أصغر لعرض أكبر وبدون تمطيط) =====
-    const sideMargin = 12;
+    // ===== 1. الترويسة العلوية الجاهزة (مضغوطة + نفس عرض الجدول + إطار ذهبي) =====
+    const sideMargin = 10;
     const bannerX = sideMargin;
-    const bannerY = 10;
+    const bannerY = 8;
     const bannerW = PDF_WIDTH - sideMargin * 2;
-    let bannerH = 180;
+    const bannerH = 122;
 
     try {
       const bannerImg = await loadImage(VIP_BANNER_URL);
-      bannerH = Math.round((bannerW * bannerImg.height) / bannerImg.width);
+      const scale = Math.max(bannerW / bannerImg.width, bannerH / bannerImg.height);
+      const drawW = bannerImg.width * scale;
+      const drawH = bannerImg.height * scale;
+      const drawX = bannerX + (bannerW - drawW) / 2;
+      const drawY = bannerY + (bannerH - drawH) / 2;
+
       ctx.save();
-      roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 10);
+      roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 16);
       ctx.clip();
-      ctx.drawImage(bannerImg, bannerX, bannerY, bannerW, bannerH);
+      ctx.drawImage(bannerImg, drawX, drawY, drawW, drawH);
       ctx.restore();
     } catch {
-      roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 10);
+      roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 16);
       ctx.fillStyle = NAVY;
       ctx.fill();
-      drawArabic('BAKR PRO', PDF_WIDTH / 2, bannerY + bannerH / 2 - 12, 30, '#ffffff', 700);
-      drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, bannerY + bannerH / 2 + 20, 16, GOLD_LIGHT, 700);
+      drawArabic('BAKR PRO', PDF_WIDTH / 2, bannerY + bannerH / 2 - 12, 28, '#ffffff', 700);
+      drawArabic('إدارة تأجير المعدات', PDF_WIDTH / 2, bannerY + bannerH / 2 + 18, 15, GOLD_LIGHT, 700);
     }
-    const headerH = bannerY + bannerH;
 
-    // ===== 2. شريط العنوان =====
-    const titleW = 360;
-    const titleH = 42;
+    // إطار ذهبي أنيق حول البنر
+    roundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 16);
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // ===== 2. شريط العنوان (متداخل مع أسفل الترويسة تماماً مثل الصورة) =====
+    const titleW = 370;
+    const titleH = 44;
     const titleX = (PDF_WIDTH - titleW) / 2;
-    const titleY = headerH + 6;
+    const titleY = bannerY + bannerH - 8;
     roundedRect(ctx, titleX, titleY, titleW, titleH, 10);
     ctx.fillStyle = NAVY;
     ctx.fill();
-    ctx.fillStyle = GOLD;
-    ctx.fillRect(titleX + 14, titleY + titleH - 3.5, titleW - 28, 3.5);
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
     drawArabic('ملف الحساب الشهري', PDF_WIDTH / 2, titleY + 15, 20, '#ffffff', 700);
     ctx.direction = 'ltr';
     ctx.textAlign = 'center';
@@ -957,9 +968,9 @@ export function MonthlyDetailPage() {
     const infoX = sideMargin;
     const infoY = titleY + titleH + 6;
     const infoW = PDF_WIDTH - sideMargin * 2;
-    const infoH = 38;
-    roundedRect(ctx, infoX, infoY, infoW, infoH, 8);
-    ctx.fillStyle = '#f1f5f9';
+    const infoH = 34;
+    roundedRect(ctx, infoX, infoY, infoW, infoH, 7);
+    ctx.fillStyle = '#f8fafc';
     ctx.fill();
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 1.2;
@@ -967,25 +978,26 @@ export function MonthlyDetailPage() {
 
     const col1W = infoW * 0.42;
     const col2W = infoW * 0.32;
-    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.beginPath();
-    ctx.moveTo(infoX + infoW - col1W, infoY + 6);
-    ctx.lineTo(infoX + infoW - col1W, infoY + infoH - 6);
-    ctx.moveTo(infoX + infoW - col1W - col2W, infoY + 6);
-    ctx.lineTo(infoX + infoW - col1W - col2W, infoY + infoH - 6);
+    ctx.moveTo(infoX + infoW - col1W, infoY + 5);
+    ctx.lineTo(infoX + infoW - col1W, infoY + infoH - 5);
+    ctx.moveTo(infoX + infoW - col1W - col2W, infoY + 5);
+    ctx.lineTo(infoX + infoW - col1W - col2W, infoY + infoH - 5);
     ctx.stroke();
 
     drawArabic(`المعدة: ${displayEquipmentName}`, infoX + infoW - col1W / 2, infoY + infoH / 2, 16, NAVY, 700);
     drawArabic(`الشهر: ${monthNames[month]}`, infoX + infoW - col1W - col2W / 2, infoY + infoH / 2, 16, NAVY, 700);
     drawArabic(`السنة: ${year}`, infoX + (infoW - col1W - col2W) / 2, infoY + infoH / 2, 16, NAVY, 700);
 
-    // ===== 4. الجدول اليومي (1 إلى 31) - ممتد بالكامل بخطوط واضحة =====
+    // ===== 4. الجدول اليومي (1 إلى 31) - يملأ أغلب الصفحة بحدود واضحة =====
     const tableX = sideMargin;
-    const tableY = infoY + infoH + 6;
+    const tableY = infoY + infoH + 5;
     const tableW = PDF_WIDTH - sideMargin * 2;
     const headH = 36;
-    const footerY = PDF_HEIGHT - 36;
-    const sh = 64;
+    const footerH = 34;
+    const footerY = PDF_HEIGHT - footerH;
+    const sh = 62;
     const summaryY = footerY - sh - 8;
     const rowH = (summaryY - tableY - headH - 6) / 31;
 
@@ -993,7 +1005,7 @@ export function MonthlyDetailPage() {
       ['day', 'اليوم', 0.065],
       ['work', 'نوع العمل', 0.215],
       ['location', 'موقع العمل', 0.205],
-      ['trip', 'سعر المشوار', 0.165],
+      ['trip', 'سعر الإيجار', 0.165],
       ['expense', 'مصاريف أخرى', 0.195],
       ['amount', 'المبلغ', 0.155],
     ] as const;
@@ -1010,19 +1022,19 @@ export function MonthlyDetailPage() {
       ctx.fillStyle = NAVY;
       ctx.fillRect(c.x, tableY, c.w, headH);
       ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.9;
       ctx.strokeRect(c.x, tableY, c.w, headH);
       drawArabic(
         c.label,
         c.x + c.w / 2,
         tableY + headH / 2,
-        15.5,
+        15,
         c.key === 'day' ? GOLD_LIGHT : '#ffffff',
         700
       );
     });
 
-    // صفوف الأيام 1 إلى 31 (بتظليل واضح وحدود بارزة)
+    // صفوف الأيام 1 إلى 31
     for (let day = 1; day <= 31; day++) {
       const r = rows.find(x => x.day === day) || {
         day,
@@ -1054,11 +1066,11 @@ export function MonthlyDetailPage() {
         if (c.key === 'day') {
           ctx.fillStyle = day % 2 === 0 ? '#fde68a' : '#fef3c7';
         } else {
-          ctx.fillStyle = day % 2 === 0 ? '#eef2f6' : '#ffffff';
+          ctx.fillStyle = day % 2 === 0 ? '#f1f5f9' : '#ffffff';
         }
         ctx.fillRect(c.x, y, c.w, rowH);
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = '#93c5fd';
+        ctx.lineWidth = 0.85;
         ctx.strokeRect(c.x, y, c.w, rowH);
 
         const value = vals[c.key] || '';
@@ -1078,15 +1090,15 @@ export function MonthlyDetailPage() {
 
     // إطار خارجي كحلي عريض للجدول
     ctx.strokeStyle = NAVY;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.strokeRect(tableX, tableY, tableW, headH + rowH * 31);
 
     // ===== 5. بطاقات الملخص السفلي الأربع =====
     const cards = [
-      { label: 'إجمالي المشاوير', value: String(totals.trips), bg: '#f1f5f9', border: '#94a3b8', titleColor: '#334155', valColor: NAVY },
-      { label: 'إجمالي الدخل', value: `${totals.income.toLocaleString('en-US')} ر.س`, bg: '#ecfdf5', border: '#4ade80', titleColor: '#166534', valColor: '#15803d' },
-      { label: 'إجمالي المصروفات', value: `${totalExpense.toLocaleString('en-US')} ر.س`, bg: '#fef2f2', border: '#f87171', titleColor: '#991b1b', valColor: '#b91c1c' },
-      { label: 'صافي الشهر', value: `${net.toLocaleString('en-US')} ر.س`, bg: NAVY, border: GOLD, titleColor: GOLD_LIGHT, valColor: net >= 0 ? '#ffffff' : '#fca5a5' },
+      { label: 'إجمالي التأجير', value: `${totals.trips} ريال`, bg: '#f1f5f9', border: '#94a3b8', titleColor: '#334155', valColor: NAVY },
+      { label: 'إجمالي الدخل', value: `${totals.income.toLocaleString('en-US')} ريال`, bg: '#ecfdf5', border: '#4ade80', titleColor: '#166534', valColor: '#15803d' },
+      { label: 'إجمالي المصروفات', value: `${totalExpense.toLocaleString('en-US')} ريال`, bg: '#fef2f2', border: '#f87171', titleColor: '#991b1b', valColor: '#b91c1c' },
+      { label: 'صافي الشهر', value: `${net.toLocaleString('en-US')} ريال`, bg: NAVY, border: GOLD, titleColor: GOLD_LIGHT, valColor: net >= 0 ? '#ffffff' : '#fca5a5' },
     ];
 
     const sg = 8;
@@ -1101,11 +1113,10 @@ export function MonthlyDetailPage() {
       ctx.lineWidth = i === 3 ? 2.2 : 1.4;
       ctx.stroke();
       drawArabic(c.label, x + sw / 2, summaryY + 20, 14, c.titleColor, 700);
-      drawArabic(c.value, x + sw / 2, summaryY + 45, 18.5, c.valColor, 700);
+      drawArabic(c.value, x + sw / 2, summaryY + 44, 18.5, c.valColor, 700);
     });
 
     // ===== 6. التذييل الرسمي =====
-    const footerH = 36;
     ctx.fillStyle = NAVY;
     ctx.fillRect(0, footerY, PDF_WIDTH, footerH);
     ctx.fillStyle = GOLD;
