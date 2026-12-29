@@ -322,7 +322,7 @@ export function MonthlyDetailPage() {
 
   const [rows, setRows] = useState<DayRow[]>(emptyRows());
 
-  // قراءة الشهر وقفل الشهر من IndexedDB (مع ترحيل تلقائي من localStorage)
+  // قراءة الشهر وقفل الشهر من IndexedDB
   useEffect(() => {
     let alive = true;
     setRowsLoaded(false);
@@ -423,6 +423,26 @@ export function MonthlyDetailPage() {
       window.removeEventListener('bakr-trips-updated', updated);
     };
   }, []);
+
+  // حذف مشوار مرتبط مباشرة من داخل الحساب الشهري
+  async function handleDeleteLinkedTrip(tripId: string) {
+    if (isMonthLocked) {
+      alert('الشهر مقفل. افتح الشهر للتعديل أولاً.');
+      return;
+    }
+    const ok = window.confirm('هل تريد حذف هذا المشوار المرتبط نهائياً؟');
+    if (!ok) return;
+
+    try {
+      const nextTrips = linkedTrips.filter(t => String(t.id) !== String(tripId));
+      await writeAppState(TRIPS_STORAGE_KEY, nextTrips);
+      setLinkedTrips(nextTrips);
+      window.dispatchEvent(new Event('bakr-trips-updated'));
+    } catch (e) {
+      console.error('DELETE LINKED TRIP ERROR:', e);
+      alert('تعذر حذف المشوار');
+    }
+  }
 
   const linkedTripsByDay = useMemo(() => {
     const byDay = new Map<number, LinkedTripRecord[]>();
@@ -1100,7 +1120,17 @@ export function MonthlyDetailPage() {
                 : c.key === 'trip'
                   ? '#15803d'
                   : '#0f172a';
-          drawArabic(value, c.x + c.w / 2, y + rowH / 2, c.key === 'day' ? 12.5 : 14, textColor, 700);
+
+          // تصغير الخط تلقائياً لمنع خروج النص الطويل عن حدود الخانة
+          const maxW = c.w - 8;
+          let fontSize = c.key === 'day' ? 12.5 : 14;
+          ctx.font = `700 ${fontSize}px "${HACEN_FONT_NAME}", Tahoma, Arial`;
+          while (fontSize > 7.5 && ctx.measureText(value).width > maxW) {
+            fontSize -= 0.5;
+            ctx.font = `700 ${fontSize}px "${HACEN_FONT_NAME}", Tahoma, Arial`;
+          }
+
+          drawArabic(value, c.x + c.w / 2, y + rowH / 2, fontSize, textColor, 700);
         }
       });
     }
@@ -1363,15 +1393,55 @@ export function MonthlyDetailPage() {
               {rows.map(row => {
                 const linked = externalByDay.get(row.day) || [];
                 const linkedAmount = linkedTotal(row.day);
+                const dayTripsList = linkedTripsByDay.get(row.day) || [];
                 return (
                   <tr key={row.day} style={{ borderTop: '1px solid #1d2d47' }}>
                     <td>{row.day}</td>
                     <td>
                       <input disabled={isMonthLocked} value={row.workType} onChange={e => updateText(row.day, 'workType', e.target.value)} style={inputStyle} />
-                      {(linkedTripsByDay.get(row.day) || []).length > 0 && (
-                        <small style={{ color: '#93c5fd', display: 'block', marginTop: 4 }}>
-                          مرتبط: {(linkedTripsByDay.get(row.day) || []).map(t => (t.mode === 'daily' ? 'يومية' : 'مشوار')).join(' + ')}
-                        </small>
+                      {dayTripsList.length > 0 && (
+                        <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
+                          {dayTripsList.map(trip => (
+                            <div
+                              key={trip.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                                fontSize: 11,
+                                color: '#93c5fd',
+                                background: '#0f2038',
+                                border: '1px solid #1e3a5f',
+                                borderRadius: 8,
+                                padding: '4px 6px',
+                              }}
+                            >
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {[trip.description, trip.client].filter(Boolean).join(' - ') || (trip.mode === 'daily' ? 'يومية' : 'مشوار')}
+                              </span>
+                              {!isMonthLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteLinkedTrip(trip.id)}
+                                  title="حذف المشوار"
+                                  style={{
+                                    border: 'none',
+                                    background: '#7f1d1d',
+                                    color: '#fecaca',
+                                    borderRadius: 6,
+                                    padding: '2px 5px',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                  }}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </td>
                     <td><input disabled={isMonthLocked} value={row.tripType} onChange={e => updateText(row.day, 'tripType', e.target.value)} style={inputStyle} /></td>
