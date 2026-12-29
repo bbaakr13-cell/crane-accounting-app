@@ -394,7 +394,12 @@ export function MonthlyDetailPage() {
   useEffect(() => {
     const reloadLinked = () => {
       loadExternalExpenses();
-      setLinkedTrips(readLinkedTrips());
+      void readAppState<LinkedTripRecord[]>(TRIPS_STORAGE_KEY, [])
+        .then(stored => {
+          const safe = Array.isArray(stored) ? stored : [];
+          setLinkedTrips(safe.length > 0 ? safe : readLinkedTrips());
+        })
+        .catch(() => setLinkedTrips(readLinkedTrips()));
     };
     reloadLinked();
 
@@ -946,7 +951,7 @@ export function MonthlyDetailPage() {
     ctx.lineWidth = 2.8;
     ctx.stroke();
 
-    // ===== 2. شريط العنوان (متداخل مع أسفل الترويسة تماماً مثل الصورة) =====
+    // ===== 2. شريط العنوان (متداخل مع أسفل الترويسة) =====
     const titleW = 370;
     const titleH = 44;
     const titleX = (PDF_WIDTH - titleW) / 2;
