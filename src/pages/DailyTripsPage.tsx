@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
+import { readAppState, writeAppState } from '@/lib/appStateStore';
 import { CalendarDays, Truck, Save, FileText, Send, Wallet, ExternalLink } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -22,25 +23,31 @@ const num = (v: string) => Number(cleanNumber(v));
 const valid = (v: string) => cleanNumber(v) !== '' && Number.isFinite(num(v)) && num(v) >= 0;
 const fmt = (v: number) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const currentDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
-const getEntries = (): Entry[] => { try { const value = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
+const readLegacyEntries = (): Entry[] => { try { const value = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
 const monthKey = (id: string, date: string) => { const [y,m] = date.split('-').map(Number); return `monthly-ledger-v3-${id}-${y}-${m-1}`; };
 const safeName = (name: string) => name.trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').slice(0,70) || 'عميل';
 const field = 'w-full min-h-[49px] rounded-[13px] px-3 bg-[#091525] border border-white/10 text-white text-[13px] outline-none placeholder:text-slate-500';
 const section = 'rounded-[21px] border border-white/10 p-4 mb-4 bg-[#0e1d30]';
 const label = 'block text-[12px] font-bold text-slate-300 mb-2';
 
-/** We preserve the existing monthly-ledger-v3 data. New movements are marked in its notes
- * so a later save never counts the same entry twice. Never overwrite a legacy row. */
-function addToMonthlyLedger(entry: Entry) {
+async function addToMonthlyLedger(entry: Entry) {
   const key = monthKey(entry.equipmentId, entry.date);
-  const previous = localStorage.getItem(key);
-  const rows: OldDayRow[] = previous ? JSON.parse(previous) : [];
-  if (!Array.isArray(rows)) throw new Error('بيانات الحساب الشهري ليست قائمة؛ توقف الحفظ حفاظاً عليها');
+  let rows = await readAppState<OldDayRow[]>(key, []);
+  if (!Array.isArray(rows) || rows.length === 0) {
+    try {
+      const legacy = localStorage.getItem(key);
+      if (legacy) {
+        const parsed = JSON.parse(legacy);
+        if (Array.isArray(parsed)) rows = parsed;
+      }
+    } catch { /* ignore */ }
+  }
+  const safeRows: OldDayRow[] = Array.isArray(rows) ? [...rows] : [];
   const day = Number(entry.date.slice(-2));
   const marker = `[BAKR:${entry.id}]`;
-  const at = rows.findIndex(row => Number(row.day) === day);
-  const old = at >= 0 ? rows[at] : { day };
-  if ((old.notes || '').includes(marker)) return { key, previous };
+  const at = safeRows.findIndex(row => Number(row.day) === day);
+  const old = at >= 0 ? safeRows[at] : { day };
+  if ((old.notes || '').includes(marker)) return;
   const info = `${marker} ${entry.mode === 'trip' ? 'مشوار' : 'يومية'}: ${entry.client} - ${entry.description || entry.site}`;
   const next: OldDayRow = {
     ...old, day,
@@ -51,10 +58,9 @@ function addToMonthlyLedger(entry: Entry) {
     expenseAmount: Number(old.expenseAmount || 0) + entry.expenseAmount,
     notes: [old.notes || '', info].filter(Boolean).join(' | '),
   };
-  if (at < 0) rows.push(next); else rows[at] = next;
-  rows.sort((a,b) => Number(a.day) - Number(b.day));
-  localStorage.setItem(key, JSON.stringify(rows));
-  return { key, previous };
+  if (at < 0) safeRows.push(next); else safeRows[at] = next;
+  safeRows.sort((a,b) => Number(a.day) - Number(b.day));
+  await writeAppState(key, safeRows);
 }
 
 export function DailyTripsPage() {
@@ -73,7 +79,7 @@ export function DailyTripsPage() {
   const [expenseType, setExpenseType] = useState('');
   const [expenseAmount, setExpenseAmount] = useState('0');
   const [notes, setNotes] = useState('');
-  const [entries, setEntries] = useState<Entry[]>(getEntries);
+  const [entries, setEntries] = useState<Entry[]>(readLegacyEntries);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -98,6 +104,31 @@ export function DailyTripsPage() {
     return () => { active = false; };
   }, [requestedEquipmentId]);
 
+  // قراءة المشاوير من IndexedDB مع ترحيل تلقائي من localStorage لتفريغ المساحة
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const stored = await readAppState<Entry[]>(KEY, []);
+        const legacy = readLegacyEntries();
+        const safeStored = Array.isArray(stored) ? stored : [];
+        const map = new Map<string, Entry>();
+        for (const item of [...legacy, ...safeStored]) {
+          if (item?.id) map.set(String(item.id), item);
+        }
+        const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+        if (merged.length > 0 && (merged.length !== safeStored.length || legacy.length > 0)) {
+          await writeAppState(KEY, merged);
+          try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+        }
+        if (active) setEntries(merged);
+      } catch (e) {
+        console.warn('TRIPS IDB READ ERROR:', e);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
   const equip = equipment.find(x => String(x.id) === equipmentId);
   const equipName = String(equip?.name || '');
   const clients = useMemo(() => [...new Set(entries.map(x => x.client))].sort(), [entries]);
@@ -113,7 +144,7 @@ export function DailyTripsPage() {
     setSelectedIds(found.map(x => x.id));
   };
 
-  const save = () => {
+  const save = async () => {
     setError(''); setNotice('');
     if (!equipmentId || !equip) return setError('اختر الكرين أولاً');
     if (!client.trim()) return setError('أدخل اسم العميل');
@@ -127,19 +158,16 @@ export function DailyTripsPage() {
       expenseAmount: num(expenseAmount), notes: notes.trim(), createdAt: new Date().toISOString(),
     };
     setBusy(true);
-    const old = localStorage.getItem(KEY);
-    let ledgerUpdate: { key: string; previous: string | null } | null = null;
     try {
-      // Save the detail and its monthly summary; if the monthly write fails, restore details.
       const next = [entry, ...entries];
-      localStorage.setItem(KEY, JSON.stringify(next));
-      ledgerUpdate = addToMonthlyLedger(entry);
+      await writeAppState(KEY, next);
+      await addToMonthlyLedger(entry);
+      try { localStorage.removeItem(KEY); } catch { /* free quota */ }
       setEntries(next);
+      window.dispatchEvent(new Event('bakr-trips-updated'));
       setNotice(`تم حفظ ${mode === 'trip' ? 'المشوار' : 'اليومية'} للعميل ${entry.client} وربطه بالحساب الشهري`);
       setPrice(''); setPaid('0'); setDescription(''); setExpenseType(''); setExpenseAmount('0'); setNotes('');
     } catch (err) {
-      try { if (old === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, old); } catch { /* report error below */ }
-      if (ledgerUpdate) { try { if (ledgerUpdate.previous === null) localStorage.removeItem(ledgerUpdate.key); else localStorage.setItem(ledgerUpdate.key, ledgerUpdate.previous); } catch { /* preserve error */ } }
       setError(err instanceof Error ? `تعذر الحفظ: ${err.message}` : 'تعذر الحفظ؛ راجع مساحة التخزين');
     } finally { setBusy(false); }
   };
@@ -208,7 +236,7 @@ export function DailyTripsPage() {
           {input('ملاحظات',notes,setNotes)}
         </div>
       </details>
-      <button type="button" disabled={busy||loading} onClick={save} className="w-full rounded-2xl py-4 bg-green-700 text-white font-black mt-4 flex justify-center items-center gap-2 disabled:opacity-50"><Save size={19}/> حفظ {mode==='trip'?'المشوار':'اليومية'}</button>
+      <button type="button" disabled={busy||loading} onClick={() => void save()} className="w-full rounded-2xl py-4 bg-green-700 text-white font-black mt-4 flex justify-center items-center gap-2 disabled:opacity-50"><Save size={19}/> حفظ {mode==='trip'?'المشوار':'اليومية'}</button>
     </section>
     <button type="button" onClick={()=>{setShowStatement(x=>!x);setError('');}} className="w-full rounded-2xl py-4 mb-4 bg-amber-500 text-[#101b2c] font-black flex justify-center items-center gap-2"><FileText size={19}/> استخراج كشف حساب العميل</button>
     {showStatement && <section className={section}>
