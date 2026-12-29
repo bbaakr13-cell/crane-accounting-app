@@ -1054,12 +1054,24 @@ export function MonthlyDetailPage() {
       const linked = linkedTotal(day);
       const dayExpenseTotal = (Number(r.expenseAmount) || 0) + linked + extraTripExpense(day);
       const dayTripTotal = (Number(r.tripPrice) || 0) + extraTripIncome(day);
+      const dayTrips = linkedTripsByDay.get(day) || [];
       const extraTrips = missingTripByDay.get(day) || [];
+
+      // تجهيز وصف العمل (يُظهر وصف الشغل مثل: رفع مكيفات + اسم العميل)
+      const tripsWorkLabel = dayTrips
+        .map(t => [t.description, t.client].filter(Boolean).join(' - ') || (t.mode === 'daily' ? 'يومية' : 'مشوار'))
+        .join(' + ');
+
+      // تجهيز موقع العمل
+      const tripsSiteLabel = dayTrips
+        .map(t => t.site)
+        .filter(Boolean)
+        .join(' + ');
 
       const vals: Record<string, string> = {
         day: String(day),
-        work: [r.workType, extraTrips.map(t => (t.mode === 'daily' ? 'يومية' : 'مشوار')).join(' + ')].filter(Boolean).join(' + '),
-        location: [r.tripType, extraTrips.map(t => t.site).filter(Boolean).join(' + ')].filter(Boolean).join(' + '),
+        work: tripsWorkLabel || r.workType || '',
+        location: tripsSiteLabel || r.tripType || '',
         trip: dayTripTotal > 0 ? dayTripTotal.toLocaleString('en-US') : '',
         expense: [r.expenseType, linkedCategories(day), extraTrips.map(t => t.expenseType).filter(Boolean).join(' + ')].filter(Boolean).join(' + '),
         amount: dayExpenseTotal > 0 ? dayExpenseTotal.toLocaleString('en-US') : '',
@@ -1100,7 +1112,7 @@ export function MonthlyDetailPage() {
 
     // ===== 5. بطاقات الملخص السفلي الأربع =====
     const cards = [
-      { label: 'إجمالي التأجير', value: `${totals.trips} ريال`, bg: '#f1f5f9', border: '#94a3b8', titleColor: '#334155', valColor: NAVY },
+      { label: 'إجمالي المشاوير', value: String(totals.trips), bg: '#f1f5f9', border: '#94a3b8', titleColor: '#334155', valColor: NAVY },
       { label: 'إجمالي الدخل', value: `${totals.income.toLocaleString('en-US')} ريال`, bg: '#ecfdf5', border: '#4ade80', titleColor: '#166534', valColor: '#15803d' },
       { label: 'إجمالي المصروفات', value: `${totalExpense.toLocaleString('en-US')} ريال`, bg: '#fef2f2', border: '#f87171', titleColor: '#991b1b', valColor: '#b91c1c' },
       { label: 'صافي الشهر', value: `${net.toLocaleString('en-US')} ريال`, bg: NAVY, border: GOLD, titleColor: GOLD_LIGHT, valColor: net >= 0 ? '#ffffff' : '#fca5a5' },
