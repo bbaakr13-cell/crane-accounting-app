@@ -1,5 +1,5 @@
 // BAKR PRO - Partners Account Page
-// Full version: manual/automatic income, custom percentages, saved settlements in IndexedDB, PDF save/share.
+// Full version: manual/automatic income (synced with MonthlyDetail & DailyTrips), custom percentages, saved settlements in IndexedDB, PDF save/share.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Save, Trash2, Users, RefreshCw, Truck, Wallet, TrendingUp, TrendingDown, FileText, Share2, FolderOpen, X, Pencil } from 'lucide-react';
@@ -14,8 +14,10 @@ import { Share } from '@capacitor/share';
 
 type IncomeMode = 'auto' | 'manual';
 type Partner = { id:string; name:string; percentage:number; paid:number; notes:string };
-type DayRow = { day:number; tripPrice?:number; expenseAmount?:number };
+type DayRow = { day:number; tripPrice?:number; expenseAmount?:number; notes?:string };
 type ExternalExpenseRecord = { id:number; date?:string; equipmentId?:string; amount:number; affectsDriverBalance?:boolean; category?:string };
+type LinkedTripRecord = { id:string; equipmentId?:string; date?:string; price?:number; expenseAmount?:number };
+type MonthLockRecord = { locked:boolean; lockedAt:string; rows:DayRow[]; externalExpenses:ExternalExpenseRecord[]; linkedTrips?:LinkedTripRecord[] };
 type SavedSettlement = {
  id:string; createdAt:string; updatedAt?:string; equipmentId:string; equipmentName:string; year:number; month:number;
  incomeMode:IncomeMode; manualIncome:number; monthlyIncome:number; monthlyManualExpenses:number; linkedExpenses:number;
@@ -24,6 +26,7 @@ type SavedSettlement = {
 
 const STORAGE_KEY='bakr_pro_partner_settlements_v3';
 const OLD_STORAGE_KEY='bakr_pro_partner_settlements_v2';
+const TRIPS_STORAGE_KEY='bakr_pro_trips_daily_entries_v1';
 const monthNames=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const n=(v:any)=>Number.isFinite(Number(v))?Number(v):0;
 const money=(v:number)=>`${n(v).toLocaleString('en-US',{maximumFractionDigits:2})} ر.س`;
@@ -59,12 +62,44 @@ export function PartnersPage(){
   try{
    setLoadingAccount(true);
    const ledgerKey=`monthly-ledger-v3-${equipmentId}-${year}-${month}`;
-   const p=await readAppState<DayRow[]>(ledgerKey,[]);
-   const rows=Array.isArray(p)?p:[];
-   setMonthlyIncome(rows.reduce((s,r)=>s+n(r.tripPrice),0));
-   setMonthlyManualExpenses(rows.reduce((s,r)=>s+n(r.expenseAmount),0));
-   const snap=await loadExpenseRecords<ExternalExpenseRecord>(false);
-   const ext=Array.isArray(snap.rows)?snap.rows:[];
+   const lockKey=`monthly-ledger-lock-v1-${equipmentId}-${year}-${month}`;
+
+   // قراءة الشهر المقفل أولاً إن وجد، وإلا قراءة السجل الشهري المفتوح
+   const frozen=await readAppState<MonthLockRecord|null>(lockKey,null);
+   const isLocked=Boolean(frozen?.locked);
+   const rows=isLocked&&Array.isArray(frozen?.rows)
+    ? frozen!.rows
+    : (await readAppState<DayRow[]>(ledgerKey,[]))||[];
+   const safeRows=Array.isArray(rows)?rows:[];
+
+   // قراءة المشاوير اليومية المرتبطة بالشهر والمعدة (لتجنب نقص أي مشوار غير مدمج في notes)
+   let tripsSource:LinkedTripRecord[]=[];
+   if(isLocked&&Array.isArray(frozen?.linkedTrips)){
+    tripsSource=frozen!.linkedTrips;
+   }else{
+    const storedTrips=await readAppState<LinkedTripRecord[]>(TRIPS_STORAGE_KEY,[]);
+    tripsSource=Array.isArray(storedTrips)?storedTrips:[];
+   }
+   let extraTripIncome=0;
+   let extraTripExpense=0;
+   for(const trip of tripsSource){
+    if(String(trip.equipmentId||'')!==String(equipmentId))continue;
+    const d=getDateParts(trip.date||'');
+    if(!d||d.year!==year||d.month!==month+1)continue;
+    const row=safeRows.find(r=>Number(r.day)===d.day);
+    if(row?.notes?.includes(`[BAKR:${trip.id}]`))continue;
+    extraTripIncome+=n(trip.price);
+    extraTripExpense+=n(trip.expenseAmount);
+   }
+
+   setMonthlyIncome(safeRows.reduce((s,r)=>s+n(r.tripPrice),0)+extraTripIncome);
+   setMonthlyManualExpenses(safeRows.reduce((s,r)=>s+n(r.expenseAmount),0)+extraTripExpense);
+
+   // قراءة مصروفات السواقين والمعدات (من القفل إن كان الشهر مقفلاً)
+   const extSource=isLocked&&Array.isArray(frozen?.externalExpenses)
+    ? frozen!.externalExpenses
+    : ((await loadExpenseRecords<ExternalExpenseRecord>(false)).rows||[]);
+   const ext=Array.isArray(extSource)?extSource:[];
    setLinkedExpenses(ext.reduce((s,e)=>{
     if(String(e.equipmentId||'')!==String(equipmentId))return s;
     if(e.affectsDriverBalance===true||e.category==='سلفة / سحب')return s;
@@ -75,9 +110,15 @@ export function PartnersPage(){
  }
  useEffect(()=>{
   void loadMonthlyAccount();
-  const onExpenseUpdated=()=>{void loadMonthlyAccount();};
-  window.addEventListener('driver-equipment-expenses-updated',onExpenseUpdated);
-  return()=>window.removeEventListener('driver-equipment-expenses-updated',onExpenseUpdated);
+  const onUpdated=()=>{void loadMonthlyAccount();};
+  window.addEventListener('driver-equipment-expenses-updated',onUpdated);
+  window.addEventListener('bakr-trips-updated',onUpdated);
+  window.addEventListener('focus',onUpdated);
+  return()=>{
+   window.removeEventListener('driver-equipment-expenses-updated',onUpdated);
+   window.removeEventListener('bakr-trips-updated',onUpdated);
+   window.removeEventListener('focus',onUpdated);
+  };
  },[equipmentId,year,month]);
 
  const effectiveIncome=incomeMode==='manual'?manualIncome:monthlyIncome; const totalExpenses=monthlyManualExpenses+linkedExpenses+additionalExpenses; const distributable=effectiveIncome-totalExpenses;
