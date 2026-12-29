@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { fetchEquipment, type Equipment } from '@/lib/equipment';
 import { readAppState, writeAppState } from '@/lib/appStateStore';
-import { CalendarDays, Truck, Save, FileText, Send, Wallet, ExternalLink } from 'lucide-react';
+import { CalendarDays, Truck, Save, FileText, Send, Wallet, ExternalLink, Trash2 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -172,6 +172,26 @@ export function DailyTripsPage() {
     } finally { setBusy(false); }
   };
 
+  const deleteEntry = async (entryId: string) => {
+    const ok = window.confirm('هل تريد حذف هذه الحركة نهائياً؟');
+    if (!ok) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const next = entries.filter(x => x.id !== entryId);
+      await writeAppState(KEY, next);
+      setEntries(next);
+      setSelectedIds(old => old.filter(id => id !== entryId));
+      window.dispatchEvent(new Event('bakr-trips-updated'));
+      setNotice('تم حذف الحركة بنجاح وتحديث الحساب الشهري');
+    } catch {
+      setError('تعذر حذف الحركة');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const makePdf = async (action: 'save' | 'share') => {
     setError(''); setNotice('');
     if (selected.length === 0) return setError('حدد حركة واحدة على الأقل لإصدار الكشف');
@@ -254,7 +274,32 @@ export function DailyTripsPage() {
       <p className="text-[11px] text-slate-400 mt-2">المبالغ المستلمة هنا تخص العمليات المحددة فقط؛ لا تُوزع دفعات قديمة مجهولة تلقائياً على أيام أو مشاوير أخرى.</p>
       <div className="grid grid-cols-2 gap-2 mt-4"><button disabled={!selected.length||busy} type="button" className="bg-slate-700 rounded-xl py-3 font-black disabled:opacity-40" onClick={()=>void makePdf('save')}><FileText className="inline" size={16}/> حفظ PDF</button><button disabled={!selected.length||busy} type="button" className="bg-green-700 rounded-xl py-3 font-black disabled:opacity-40" onClick={()=>void makePdf('share')}><Send className="inline" size={16}/> إرسال واتساب</button></div>
     </section>}
-    <section className={section}><h2 className="font-black text-[14px] mb-3">آخر الحركات المحفوظة</h2>{entries.length===0?<p className="text-slate-400 text-xs">لم تُسجل حركات جديدة بعد.</p>:entries.slice(0,10).map(x=><div key={x.id} className="py-2 border-b border-white/10 text-[12px] flex justify-between gap-2"><span><b>{x.client}</b> • {x.mode==='trip'?'مشوار':'يومية'}<br/><span className="text-slate-400">{x.date} • {x.equipmentName}</span></span><b className="text-green-400 whitespace-nowrap">{fmt(x.price)} ر.س</b></div>)}</section>
+    <section className={section}>
+      <h2 className="font-black text-[14px] mb-3">آخر الحركات المحفوظة</h2>
+      {entries.length === 0 ? (
+        <p className="text-slate-400 text-xs">لم تُسجل حركات جديدة بعد.</p>
+      ) : (
+        entries.slice(0, 15).map(x => (
+          <div key={x.id} className="py-2 border-b border-white/10 text-[12px] flex justify-between items-center gap-2">
+            <span className="flex-1">
+              <b>{x.client}</b> • {x.mode === 'trip' ? 'مشوار' : 'يومية'}
+              <br />
+              <span className="text-slate-400">{x.date} • {x.equipmentName} {x.description ? `• ${x.description}` : ''}</span>
+            </span>
+            <b className="text-green-400 whitespace-nowrap">{fmt(x.price)} ر.س</b>
+            <button
+              type="button"
+              onClick={() => void deleteEntry(x.id)}
+              disabled={busy}
+              className="p-2 rounded-lg bg-red-900/60 text-red-200 hover:bg-red-800"
+              title="حذف الحركة"
+            >
+              <Trash2 size={15} />
+            </button>
+          </div>
+        ))
+      )}
+    </section>
     <button type="button" onClick={()=>equipmentId && navigate(`/monthly/${equipmentId}`)} className="w-full rounded-2xl py-3 bg-[#12243a] border border-amber-500/20 text-amber-400 text-[12px] font-bold"><ExternalLink className="inline me-2" size={15}/> فتح الحساب الشهري للكرين</button>
     <div aria-hidden="true" style={{position:'fixed',left:-12000,top:0,width:794,pointerEvents:'none'}} ref={reportRef}>
       {Array.from({length:Math.max(1,Math.ceil(selected.length/12))},(_,page)=>{
