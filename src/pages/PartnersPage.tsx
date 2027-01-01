@@ -1,5 +1,5 @@
 // BAKR PRO - Partners Account Page
-// Full version: manual/automatic income (synced with MonthlyDetail & DailyTrips), custom percentages, saved settlements in IndexedDB, PDF save/share.
+// Full version: manual/automatic income (synced with MonthlyDetail & DailyTrips, counting ONLY paid amounts), custom percentages, saved settlements in IndexedDB, PDF save/share.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Save, Trash2, Users, RefreshCw, Truck, Wallet, TrendingUp, TrendingDown, FileText, Share2, FolderOpen, X, Pencil } from 'lucide-react';
@@ -16,7 +16,7 @@ type IncomeMode = 'auto' | 'manual';
 type Partner = { id:string; name:string; percentage:number; paid:number; notes:string };
 type DayRow = { day:number; tripPrice?:number; expenseAmount?:number; notes?:string };
 type ExternalExpenseRecord = { id:number; date?:string; equipmentId?:string; amount:number; affectsDriverBalance?:boolean; category?:string };
-type LinkedTripRecord = { id:string; equipmentId?:string; date?:string; price?:number; expenseAmount?:number };
+type LinkedTripRecord = { id:string; equipmentId?:string; date?:string; price?:number; paid?:number; expenseAmount?:number };
 type MonthLockRecord = { locked:boolean; lockedAt:string; rows:DayRow[]; externalExpenses:ExternalExpenseRecord[]; linkedTrips?:LinkedTripRecord[] };
 type SavedSettlement = {
  id:string; createdAt:string; updatedAt?:string; equipmentId:string; equipmentName:string; year:number; month:number;
@@ -72,7 +72,7 @@ export function PartnersPage(){
     : (await readAppState<DayRow[]>(ledgerKey,[]))||[];
    const safeRows=Array.isArray(rows)?rows:[];
 
-   // قراءة المشاوير اليومية المرتبطة بالشهر والمعدة (لتجنب نقص أي مشوار غير مدمج في notes)
+   // قراءة المشاوير اليومية المرتبطة بالشهر والمعدة
    let tripsSource:LinkedTripRecord[]=[];
    if(isLocked&&Array.isArray(frozen?.linkedTrips)){
     tripsSource=frozen!.linkedTrips;
@@ -80,20 +80,41 @@ export function PartnersPage(){
     const storedTrips=await readAppState<LinkedTripRecord[]>(TRIPS_STORAGE_KEY,[]);
     tripsSource=Array.isArray(storedTrips)?storedTrips:[];
    }
-   let extraTripIncome=0;
-   let extraTripExpense=0;
+
+   // تجميع المشاوير المرتبطة حسب اليوم لاحتساب المدفوع فقط (paid)
+   const tripsByDay = new Map<number, LinkedTripRecord[]>();
    for(const trip of tripsSource){
     if(String(trip.equipmentId||'')!==String(equipmentId))continue;
     const d=getDateParts(trip.date||'');
     if(!d||d.year!==year||d.month!==month+1)continue;
-    const row=safeRows.find(r=>Number(r.day)===d.day);
-    if(row?.notes?.includes(`[BAKR:${trip.id}]`))continue;
-    extraTripIncome+=n(trip.price);
-    extraTripExpense+=n(trip.expenseAmount);
+    const list=tripsByDay.get(d.day)||[];
+    list.push(trip);
+    tripsByDay.set(d.day,list);
    }
 
-   setMonthlyIncome(safeRows.reduce((s,r)=>s+n(r.tripPrice),0)+extraTripIncome);
-   setMonthlyManualExpenses(safeRows.reduce((s,r)=>s+n(r.expenseAmount),0)+extraTripExpense);
+   let collectedIncome=0;
+   let manualExpTotal=0;
+   for(const row of safeRows){
+    const dayTrips=tripsByDay.get(Number(row.day))||[];
+    if(dayTrips.length>0){
+     collectedIncome+=dayTrips.reduce((s,t)=>s+n(t.paid),0);
+    }else{
+     collectedIncome+=n(row.tripPrice);
+    }
+    manualExpTotal+=n(row.expenseAmount);
+   }
+
+   // إضافة أي مشوار غير موجود له صف في safeRows
+   tripsByDay.forEach((dayTrips,day)=>{
+    const hasRow=safeRows.some(r=>Number(r.day)===day);
+    if(!hasRow){
+     collectedIncome+=dayTrips.reduce((s,t)=>s+n(t.paid),0);
+     manualExpTotal+=dayTrips.reduce((s,t)=>s+n(t.expenseAmount),0);
+    }
+   });
+
+   setMonthlyIncome(collectedIncome);
+   setMonthlyManualExpenses(manualExpTotal);
 
    // قراءة مصروفات السواقين والمعدات (من القفل إن كان الشهر مقفلاً)
    const extSource=isLocked&&Array.isArray(frozen?.externalExpenses)
@@ -216,7 +237,7 @@ export function PartnersPage(){
       <div class="section-title"><span>توزيع الشركاء</span><small>PARTNERS DISTRIBUTION</small></div>
       <table><thead><tr><th>م</th><th>اسم الشريك</th><th>النسبة</th><th>المستحق</th><th>المسحوب</th><th>المتبقي</th></tr></thead><tbody>${rows}
       <tr class="totals"><td colspan="2">الإجمالي</td><td>${fmt(percentageTotal)}%</td><td>${fmt(distributed)}</td><td>${fmt(partners.reduce((s,p)=>s+n(p.paid),0))}</td><td>${fmt(partners.reduce((s,p)=>{const due=distributable*n(p.percentage)/100;return s+due-n(p.paid)},0))}</td></tr></tbody></table>
-      <div class="notes"><b>ملاحظات</b><br>• تم احتساب التوزيع حسب النسب المحددة لكل شريك. &nbsp; • جميع المبالغ بالريال السعودي.<br>• مصدر الدخل: ${incomeMode==='manual'?'إدخال يدوي':'الحساب الشهري تلقائياً'}. &nbsp; • أي تعديل في الحساب ينعكس على مبالغ التوزيع.</div>
+      <div class="notes"><b>ملاحظات</b><br>• تم احتساب التوزيع حسب النسب المحددة لكل شريك. &nbsp; • جميع المبالغ بالريال السعودي.<br>• مصدر الدخل: ${incomeMode==='manual'?'إدخال يدوي':'الحساب الشهري تلقائياً (المحصّل فقط)'}. &nbsp; • أي تعديل في الحساب ينعكس على مبالغ التوزيع.</div>
       </div><div class="footer"><div class="footer-brand">BAKR <span>AL-MASBAHI</span><small>BAKR PRO</small></div><div class="footer-mid"><b>إدارة حسابات</b>SMART MANAGEMENT</div><div class="footer-date">${issueDate}<br>BAKR AL-MASBAHI • BAKR PRO</div></div>
    </div>`;
 
@@ -262,7 +283,7 @@ export function PartnersPage(){
   <button style={{...btn,width:'100%',marginTop:12}} onClick={()=>{void loadSavedSettlements();setHistoryOpen(true)}}><FolderOpen size={17}/> الحسابات المحفوظة ({savedSettlements.length})</button>
   <section style={{...cardStyle,marginTop:12}}><div><Truck size={17} color="#fbbf24"/> <b>المعدة / الكرين</b></div><select value={equipmentId} onChange={e=>setEquipmentId(e.target.value)} disabled={equipmentLoading} style={{...inputStyle,marginTop:8}}>{!equipmentList.length&&<option value="">لا توجد معدات</option>}{equipmentList.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><select value={month} onChange={e=>setMonth(n(e.target.value))} style={inputStyle}>{monthNames.map((x,i)=><option key={x} value={i}>{x}</option>)}</select><input type="number" value={year} onChange={e=>setYear(n(e.target.value))} style={inputStyle}/></div></section>
   <section style={{...cardStyle,marginTop:12}}><b>مصدر الدخل</b><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><button style={btn} onClick={()=>setIncomeMode('auto')}>تلقائي</button><button style={btn} onClick={()=>setIncomeMode('manual')}>مبلغ يدوي</button></div>{incomeMode==='auto'?<><div style={{textAlign:'center',marginTop:10,color:'#4ade80',fontWeight:900,fontSize:20}}>{money(monthlyIncome)}</div><button style={{...btn,width:'100%',marginTop:8}} onClick={()=>void loadMonthlyAccount()}><RefreshCw size={16}/> {loadingAccount?'جاري...':'تحديث الآن'}</button></>:<input type="number" inputMode="decimal" value={manualIncome||''} onChange={e=>setManualIncome(n(e.target.value))} placeholder="اكتب مبلغ الدخل" style={{...inputStyle,marginTop:10,fontSize:17}}/>}</section>
-  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:12}}><Summary label="إجمالي الدخل" value={money(effectiveIncome)} color="#4ade80" icon={<TrendingUp size={17}/>}/><Summary label="مصاريف الحساب الشهري" value={money(monthlyManualExpenses)} color="#fb7185" icon={<TrendingDown size={17}/>}/><Summary label="مصاريف السواقين والمعدات" value={money(linkedExpenses)} color="#fb923c"/><Summary label="إجمالي المصاريف" value={money(totalExpenses)} color="#f87171"/></div>
+  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:12}}><Summary label="إجمالي الدخل المحصّل" value={money(effectiveIncome)} color="#4ade80" icon={<TrendingUp size={17}/>}/><Summary label="مصاريف الحساب الشهري" value={money(monthlyManualExpenses)} color="#fb7185" icon={<TrendingDown size={17}/>}/><Summary label="مصاريف السواقين والمعدات" value={money(linkedExpenses)} color="#fb923c"/><Summary label="إجمالي المصاريف" value={money(totalExpenses)} color="#f87171"/></div>
   <section style={{...cardStyle,marginTop:12}}><label style={{fontSize:11,color:'#94a3b8'}}>مصاريف إضافية خاصة بالشراكة</label><input type="number" value={additionalExpenses||''} onChange={e=>setAdditionalExpenses(n(e.target.value))} style={{...inputStyle,marginTop:7}}/></section>
   <section style={{...cardStyle,marginTop:12,textAlign:'center'}}><Wallet size={25} color="#60a5fa"/><div style={{fontSize:11,color:'#94a3b8'}}>صافي المبلغ القابل للتوزيع</div><div style={{fontSize:25,fontWeight:900,color:distributable>=0?'#4ade80':'#fb7185'}}>{money(distributable)}</div></section>
   <section style={{...cardStyle,marginTop:12}}><div style={{display:'flex',justifyContent:'space-between'}}><div><b>الشركاء</b><div style={{fontSize:11,color:'#fbbf24'}}>مجموع النسب: {percentageTotal.toFixed(2)}%</div></div><button style={btn} onClick={distributeEqually}>توزيع متساوي</button></div>{partners.map((p,index)=>{const due=distributable*p.percentage/100,remaining=due-p.paid;return <div key={p.id} style={{padding:10,border:'1px solid rgba(255,255,255,.08)',borderRadius:14,marginTop:10}}><div style={{display:'flex',justifyContent:'space-between'}}><b>الشريك {index+1}</b>{partners.length>1&&<button onClick={()=>setPartners(old=>old.filter(x=>x.id!==p.id))} style={{background:'transparent',border:0,color:'#fb7185'}}><Trash2 size={17}/></button>}</div><input placeholder="اسم الشريك" value={p.name} onChange={e=>updatePartner(p.id,'name',e.target.value)} style={{...inputStyle,marginTop:8}}/><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><input type="number" placeholder="النسبة %" value={p.percentage||''} onChange={e=>updatePartner(p.id,'percentage',e.target.value)} style={inputStyle}/><input type="number" placeholder="السحوبات / المدفوع" value={p.paid||''} onChange={e=>updatePartner(p.id,'paid',e.target.value)} style={inputStyle}/></div><input placeholder="ملاحظات" value={p.notes} onChange={e=>updatePartner(p.id,'notes',e.target.value)} style={{...inputStyle,marginTop:8}}/><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}><Summary label="المستحق" value={money(due)} color="#4ade80" small/><Summary label="المتبقي" value={money(remaining)} color="#fbbf24" small/></div></div>})}<button style={{...btn,width:'100%',marginTop:10}} onClick={()=>setPartners(old=>[...old,makePartner()])}><Plus size={17}/> إضافة شريك</button></section>
