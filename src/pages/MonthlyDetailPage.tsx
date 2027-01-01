@@ -468,8 +468,6 @@ export function MonthlyDetailPage() {
     return byDay;
   }, [linkedTripsByDay, rows]);
 
-  const extraTripIncome = (day: number) => (missingTripByDay.get(day) || [])
-    .reduce((sum, trip) => sum + (Number(trip.price) || 0), 0);
   const extraTripExpense = (day: number) => (missingTripByDay.get(day) || [])
     .reduce((sum, trip) => sum + (Number(trip.expenseAmount) || 0), 0);
 
@@ -541,6 +539,7 @@ export function MonthlyDetailPage() {
       rows.reduce(
         (s, r) => {
           const linked = linkedTotal(r.day);
+          const dayTrips = linkedTripsByDay.get(r.day) || [];
           const hasWork =
             r.workType.trim() ||
             r.tripType.trim() ||
@@ -549,18 +548,32 @@ export function MonthlyDetailPage() {
             r.expenseAmount > 0 ||
             r.notes.trim() ||
             linked > 0 ||
-            (linkedTripsByDay.get(r.day) || []).length > 0;
+            dayTrips.length > 0;
 
           if (hasWork) s.registeredDays++;
 
-          const dayTrips = linkedTripsByDay.get(r.day) || [];
-          const unlinkedTrips = missingTripByDay.get(r.day) || [];
           s.trips += dayTrips.length > 0
             ? dayTrips.length
             : (r.tripType.trim() || r.tripPrice > 0 ? 1 : 0);
-          s.income += unlinkedTrips.reduce((sum, trip) => sum + (Number(trip.price) || 0), 0);
-          s.manualExpense += unlinkedTrips.reduce((sum, trip) => sum + (Number(trip.expenseAmount) || 0), 0);
-          s.income += Number(r.tripPrice) || 0;
+
+          // إذا كان لليوم مشاوير مرتبطة: نحتسب فقط المبلغ المستلم (paid)
+          if (dayTrips.length > 0) {
+            const paidFromTrips = dayTrips.reduce((sum, t) => sum + (Number(t.paid) || 0), 0);
+            const unpaidFromTrips = dayTrips.reduce(
+              (sum, t) => sum + Math.max(0, (Number(t.price) || 0) - (Number(t.paid) || 0)),
+              0
+            );
+            s.income += paidFromTrips;
+            s.unpaid += unpaidFromTrips;
+            s.manualExpense += (missingTripByDay.get(r.day) || []).reduce(
+              (sum, t) => sum + (Number(t.expenseAmount) || 0),
+              0
+            );
+          } else {
+            // إدخال يدوي مباشر في الجدول الشهري
+            s.income += Number(r.tripPrice) || 0;
+          }
+
           s.manualExpense += Number(r.expenseAmount) || 0;
           s.linkedExpense += linked;
 
@@ -569,6 +582,7 @@ export function MonthlyDetailPage() {
         {
           trips: 0,
           income: 0,
+          unpaid: 0,
           manualExpense: 0,
           linkedExpense: 0,
           registeredDays: 0,
@@ -1073,16 +1087,18 @@ export function MonthlyDetailPage() {
 
       const linked = linkedTotal(day);
       const dayExpenseTotal = (Number(r.expenseAmount) || 0) + linked + extraTripExpense(day);
-      const dayTripTotal = (Number(r.tripPrice) || 0) + extraTripIncome(day);
       const dayTrips = linkedTripsByDay.get(day) || [];
       const extraTrips = missingTripByDay.get(day) || [];
 
-      // تجهيز وصف العمل (يُظهر وصف الشغل مثل: رفع مكيفات + اسم العميل)
+      const totalTripAmount = dayTrips.length > 0
+        ? dayTrips.reduce((sum, t) => sum + (Number(t.price) || 0), 0)
+        : (Number(r.tripPrice) || 0);
+      const hasUnpaid = dayTrips.some(t => (Number(t.paid) || 0) < (Number(t.price) || 0));
+
       const tripsWorkLabel = dayTrips
         .map(t => [t.description, t.client].filter(Boolean).join(' - ') || (t.mode === 'daily' ? 'يومية' : 'مشوار'))
         .join(' + ');
 
-      // تجهيز موقع العمل
       const tripsSiteLabel = dayTrips
         .map(t => t.site)
         .filter(Boolean)
@@ -1092,7 +1108,9 @@ export function MonthlyDetailPage() {
         day: String(day),
         work: tripsWorkLabel || r.workType || '',
         location: tripsSiteLabel || r.tripType || '',
-        trip: dayTripTotal > 0 ? dayTripTotal.toLocaleString('en-US') : '',
+        trip: totalTripAmount > 0
+          ? `${totalTripAmount.toLocaleString('en-US')}${hasUnpaid ? ' (آجل)' : ''}`
+          : '',
         expense: [r.expenseType, linkedCategories(day), extraTrips.map(t => t.expenseType).filter(Boolean).join(' + ')].filter(Boolean).join(' + '),
         amount: dayExpenseTotal > 0 ? dayExpenseTotal.toLocaleString('en-US') : '',
       };
@@ -1118,7 +1136,7 @@ export function MonthlyDetailPage() {
               : c.key === 'amount'
                 ? '#b91c1c'
                 : c.key === 'trip'
-                  ? '#15803d'
+                  ? (hasUnpaid ? '#d97706' : '#15803d')
                   : '#0f172a';
 
           // تصغير الخط تلقائياً لمنع خروج النص الطويل عن حدود الخانة
@@ -1267,7 +1285,7 @@ export function MonthlyDetailPage() {
 
   function handleWhatsApp() {
     if (!equipmentId) return alert('اختر المعدة أولاً');
-    const text = `📊 BAKR PRO\nالحساب الشهري\n\n🏗️ المعدة: ${displayEquipmentName}\n📅 الشهر: ${monthNames[month]} ${year}\n\n🚚 عدد المشاوير: ${totals.trips}\n💰 إجمالي الدخل: ${totals.income.toLocaleString('en-US')} ر.س\n💸 إجمالي المصروفات: ${totalExpense.toLocaleString('en-US')} ر.س\n✅ صافي الشهر: ${net.toLocaleString('en-US')} ر.س`;
+    const text = `📊 BAKR PRO\nالحساب الشهري\n\n🏗️ المعدة: ${displayEquipmentName}\n📅 الشهر: ${monthNames[month]} ${year}\n\n🚚 عدد المشاوير: ${totals.trips}\n💰 إجمالي الدخل المحصّل: ${totals.income.toLocaleString('en-US')} ر.س\n⏳ آجل (متبقي عند العملاء): ${totals.unpaid.toLocaleString('en-US')} ر.س\n💸 إجمالي المصروفات: ${totalExpense.toLocaleString('en-US')} ر.س\n✅ صافي الشهر: ${net.toLocaleString('en-US')} ر.س`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
   }
 
@@ -1375,7 +1393,15 @@ export function MonthlyDetailPage() {
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 10, marginBottom: 18 }}>
           <div style={summaryCard}>إجمالي المشاوير<h2>{totals.trips}</h2></div>
-          <div style={summaryCard}>إجمالي الدخل<h2 style={{ color: '#22c55e' }}>{totals.income.toLocaleString('en-US')} ر.س</h2></div>
+          <div style={summaryCard}>
+            إجمالي الدخل
+            <h2 style={{ color: '#22c55e' }}>{totals.income.toLocaleString('en-US')} ر.س</h2>
+            {totals.unpaid > 0 && (
+              <small style={{ color: '#f59e0b', display: 'block', marginTop: 2 }}>
+                آجل: {totals.unpaid.toLocaleString('en-US')} ر.س
+              </small>
+            )}
+          </div>
           <div style={summaryCard}>إجمالي المصروفات<h2 style={{ color: '#ef4444' }}>{totalExpense.toLocaleString('en-US')} ر.س</h2></div>
           <div style={summaryCard}>صافي الشهر<h2 style={{ color: net >= 0 ? '#3b82f6' : '#ef4444' }}>{net.toLocaleString('en-US')} ر.س</h2></div>
         </div>
@@ -1401,57 +1427,56 @@ export function MonthlyDetailPage() {
                       <input disabled={isMonthLocked} value={row.workType} onChange={e => updateText(row.day, 'workType', e.target.value)} style={inputStyle} />
                       {dayTripsList.length > 0 && (
                         <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
-                          {dayTripsList.map(trip => (
-                            <div
-                              key={trip.id}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 6,
-                                fontSize: 11,
-                                color: '#93c5fd',
-                                background: '#0f2038',
-                                border: '1px solid #1e3a5f',
-                                borderRadius: 8,
-                                padding: '4px 6px',
-                              }}
-                            >
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {[trip.description, trip.client].filter(Boolean).join(' - ') || (trip.mode === 'daily' ? 'يومية' : 'مشوار')}
-                              </span>
-                              {!isMonthLocked && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteLinkedTrip(trip.id)}
-                                  title="حذف المشوار"
-                                  style={{
-                                    border: 'none',
-                                    background: '#7f1d1d',
-                                    color: '#fecaca',
-                                    borderRadius: 6,
-                                    padding: '2px 5px',
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                  }}
-                                >
-                                  <Trash2 size={12} />
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                          {dayTripsList.map(trip => {
+                            const isUnpaid = (Number(trip.paid) || 0) < (Number(trip.price) || 0);
+                            return (
+                              <div
+                                key={trip.id}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 6,
+                                  fontSize: 11,
+                                  color: isUnpaid ? '#fcd34d' : '#93c5fd',
+                                  background: '#0f2038',
+                                  border: `1px solid ${isUnpaid ? '#b45309' : '#1e3a5f'}`,
+                                  borderRadius: 8,
+                                  padding: '4px 6px',
+                                }}
+                              >
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {[trip.description, trip.client].filter(Boolean).join(' - ') || (trip.mode === 'daily' ? 'يومية' : 'مشوار')}
+                                  {isUnpaid ? ' (آجل)' : ''}
+                                </span>
+                                {!isMonthLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteLinkedTrip(trip.id)}
+                                    title="حذف المشوار"
+                                    style={{
+                                      border: 'none',
+                                      background: '#7f1d1d',
+                                      color: '#fecaca',
+                                      borderRadius: 6,
+                                      padding: '2px 5px',
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                    }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </td>
                     <td><input disabled={isMonthLocked} value={row.tripType} onChange={e => updateText(row.day, 'tripType', e.target.value)} style={inputStyle} /></td>
                     <td>
                       <input disabled={isMonthLocked} inputMode="decimal" value={row.tripPrice || ''} onChange={e => updateNumber(row.day, 'tripPrice', e.target.value)} style={inputStyle} />
-                      {extraTripIncome(row.day) > 0 && (
-                        <small style={{ color: '#86efac', display: 'block', marginTop: 4 }}>
-                          + مرتبط: {extraTripIncome(row.day).toLocaleString('en-US')} ر.س
-                        </small>
-                      )}
                     </td>
                     <td>
                       <div style={{ display: 'grid', gap: 6 }}>
