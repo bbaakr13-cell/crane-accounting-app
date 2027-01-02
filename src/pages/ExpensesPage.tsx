@@ -1,3 +1,4 @@
+
 import { loadExpenseRecords, mutateExpenseRecords } from '@/lib/driverExpenseStore';
 import { readActiveDrivers } from '@/lib/driverStore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -33,6 +34,7 @@ const monthNames = [
 
 const categories = [
   'ديزل','بترول','قطع غيار','صيانة','مصروف سائق',
+  'سلفة / سحب','خصم','إضافي',
   'أكل وشرب','تحويل لليمن','إيجار','غسيل','زيوت وفلاتر','أخرى'
 ];
 
@@ -56,7 +58,7 @@ async function loadDrivers():Promise<DriverRecord[]> {
 function categoryIcon(category:string) {
   if (category.includes('ديزل') || category.includes('بترول')) return Fuel;
   if (category.includes('صيانة') || category.includes('غيار') || category.includes('زيوت')) return Wrench;
-  if (category.includes('سائق')) return UserRound;
+  if (category.includes('سائق') || category.includes('سلفة') || category.includes('خصم') || category.includes('إضافي')) return UserRound;
   if (category.includes('أكل')) return Utensils;
   if (category.includes('اليمن') || category.includes('تحويل')) return Plane;
   return Receipt;
@@ -173,7 +175,7 @@ export function ExpensesPage() {
       );
       setExpenses(snapshot.rows);
       resetForm();
-      alert(targetId !== null ? 'تم حفظ التعديل بنجاح في قاعدة البيانات.' : 'تم حفظ المصروف بنجاح في قاعدة البيانات.');
+      alert(targetId !== null ? 'تم حفظ التعديل بنجاح في قاعدة البيانات.' : 'تم حفظ الحركة بنجاح في قاعدة البيانات.');
     } catch (error) {
       console.error('خطأ في حفظ المصروف:', error);
       alert('تعذر حفظ المصروف: ' + (error instanceof Error ? error.message : String(error)));
@@ -275,14 +277,11 @@ export function ExpensesPage() {
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
 
-    // HIGH RESOLUTION: 2480x3508 (~300 DPI A4)
     const canvas = document.createElement('canvas');
     canvas.width = 2480;
     canvas.height = 3508;
     const ctx = canvas.getContext('2d');
     if (!ctx) return doc;
-
-    // Keep original design coordinates while rendering at 2x resolution.
     ctx.scale(2, 2);
 
     const navy='#071827', navy2='#0c2740', gold='#f4b62c', softGold='#fff4d6';
@@ -387,7 +386,6 @@ export function ExpensesPage() {
     drawText('معًا نحو إدارة أفضل ومستقبل أعلى',1170,1630,18,'bold','#ffffff');
     drawEnglish('BAKR PRO',1170,1670,21,'bold','#cbd5e1','right');
 
-    // Lossless PNG for sharper text and lines.
     const imageData=canvas.toDataURL('image/png');
     doc.addImage(imageData,'PNG',0,0,pageWidth,pageHeight,undefined,'NONE');
     return doc;
@@ -438,11 +436,11 @@ export function ExpensesPage() {
         </section>
         <section className="rounded-[24px] p-4 mb-5" style={{background:'linear-gradient(145deg,rgba(14,29,49,.96),rgba(7,17,31,.98))',border:editingId?'1px solid rgba(96,165,250,.32)':'1px solid rgba(255,255,255,.07)'}}>
           <div className="flex items-center justify-between mb-4"><div className="flex items-center gap-2"><div className="w-9 h-9 rounded-xl bg-amber-500/10 flex items-center justify-center">{editingId?<Pencil className="w-4 h-4 text-blue-400"/>:<Plus className="w-5 h-5 text-amber-400"/>}</div>
-          <div><h2 className="text-[15px] font-black text-white">{editingId?'تعديل المصروف':'إضافة مصروف جديد'}</h2><p className="text-[9px] text-slate-500">يحفظ في قاعدة البيانات الموحدة ويظهر في الحساب المرتبط</p></div></div>
+          <div><h2 className="text-[15px] font-black text-white">{editingId?'تعديل المصروف':'إضافة مصروف / حركة جديدة'}</h2><p className="text-[9px] text-slate-500">يحفظ في قاعدة البيانات الموحدة ويظهر في الحساب المرتبط</p></div></div>
           {editingId&&<button onClick={resetForm} className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center"><X className="w-4 h-4 text-slate-400"/></button>}</div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="التاريخ"><input type="date" value={date} onChange={e=>setDate(e.target.value)} className="expense-input"/></Field>
-            <Field label="نوع المصروف"><select value={category} onChange={e=>setCategory(e.target.value)} className="expense-input">{categories.map(x=><option key={x}>{x}</option>)}</select></Field>
+            <Field label="نوع المصروف / الحركة"><select value={category} onChange={e=>setCategory(e.target.value)} className="expense-input">{categories.map(x=><option key={x}>{x}</option>)}</select></Field>
             <Field label="المبلغ (ريال)"><input inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="مثال: 650" className="expense-input"/></Field>
             <Field label="طريقة الدفع"><select value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value as PaymentMethod)} className="expense-input"><option>كاش</option><option>تحويل</option><option>بطاقة</option></select></Field>
           </div>
@@ -450,18 +448,31 @@ export function ExpensesPage() {
           <div className="grid grid-cols-3 gap-2">
             <RelationButton active={relationType==='general'} label="مصروف عام" icon={Building2} onClick={()=>{setRelationType('general');setEquipmentId('');setDriverId('')}}/>
             <RelationButton active={relationType==='equipment'} label="كرين / معدة" icon={Truck} onClick={()=>{setRelationType('equipment');setDriverId('')}}/>
-            <RelationButton active={relationType==='driver'} label="سائق" icon={UserRound} onClick={()=>{setRelationType('driver');setEquipmentId('')}}/>
+            <RelationButton active={relationType==='driver'} label="سائق" icon={UserRound} onClick={()=>{setRelationType('driver');setEquipmentId('');if(!['سلفة / سحب','خصم','إضافي'].includes(category))setCategory('سلفة / سحب');}}/>
           </div>
           {relationType==='equipment'&&<div className="mt-3"><Field label="اختر الكرين / المعدة"><select value={equipmentId} onChange={e=>setEquipmentId(e.target.value)} className="expense-input"><option value="">اختر المعدة</option>{equipmentList.map(x=><option key={String(x.id)} value={String(x.id)}>{x.name}</option>)}</select></Field><p className="text-[9px] text-green-400 mt-1.5">✓ سيظهر تلقائيًا في الحساب الشهري للمعدة.</p></div>}
-          {relationType==='driver'&&<div className="mt-3"><Field label="اختر السائق / المشغل"><select value={driverId} onChange={e=>setDriverId(e.target.value)} className="expense-input"><option value="">اختر السائق</option>{drivers.map(x=><option key={String(x.id)} value={String(x.id)}>{x.name}</option>)}</select></Field><p className="text-[9px] text-blue-400 mt-1.5">✓ سيظهر تلقائيًا في حساب السائق.</p></div>}
+          {relationType==='driver'&&<div className="mt-3 space-y-3">
+            <Field label="اختر السائق / المشغل"><select value={driverId} onChange={e=>setDriverId(e.target.value)} className="expense-input"><option value="">اختر السائق</option>{drivers.map(x=><option key={String(x.id)} value={String(x.id)}>{x.name}</option>)}</select></Field>
+            <div>
+              <span className="block text-[10px] font-bold text-slate-400 mb-1.5">نوع الحركة على حساب السائق</span>
+              <div className="grid grid-cols-3 gap-2">
+                <button type="button" onClick={()=>setCategory('سلفة / سحب')} className={`h-11 rounded-xl text-[12px] font-black border ${category==='سلفة / سحب'?'bg-blue-600 text-white border-blue-400':'bg-white/5 text-slate-300 border-white/10'}`}>سلفة / سحب</button>
+                <button type="button" onClick={()=>setCategory('خصم')} className={`h-11 rounded-xl text-[12px] font-black border ${category==='خصم'?'bg-red-600 text-white border-red-400':'bg-white/5 text-slate-300 border-white/10'}`}>خصم</button>
+                <button type="button" onClick={()=>setCategory('إضافي')} className={`h-11 rounded-xl text-[12px] font-black border ${category==='إضافي'?'bg-green-600 text-white border-green-400':'bg-white/5 text-slate-300 border-white/10'}`}>إضافي</button>
+              </div>
+            </div>
+            <p className="text-[9px] text-blue-400">
+              {category==='خصم'?'✓ سيُخصم المبلغ تلقائياً من مستحقات السائق (مثل إهمال أو تلف).':category==='إضافي'?'✓ سيُضاف المبلغ تلقائياً إلى مستحقات السائق.':'✓ سيُحتسب المبلغ كسلفة/سحب على حساب السائق تلقائياً.'}
+            </p>
+          </div>}
           <div className="mt-3"><Field label="الموقع / الجهة (اختياري)"><input value={location} onChange={e=>setLocation(e.target.value)} placeholder="مثال: أبها - ورشة - محطة" className="expense-input"/></Field></div>
-          <div className="mt-3"><Field label="الملاحظات"><textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={3} placeholder="مثال: تعبئة ديزل لكرين 50 طن أثناء العمل في أبها" className="expense-input resize-none"/></Field></div>
+          <div className="mt-3"><Field label="الملاحظات / السبب"><textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={3} placeholder={category==='خصم'?'مثال: كسر زجاج أو إهمال في الكرين':'مثال: تعبئة ديزل لكرين 50 طن أثناء العمل في أبها'} className="expense-input resize-none"/></Field></div>
           <div className="mt-3"><p className="text-[10px] font-bold text-slate-400 mb-2">صورة الفاتورة / الإيصال (اختياري)</p>
             <input ref={receiptRef} type="file" accept="image/*" className="hidden" onChange={handleReceipt}/>
             <button type="button" onClick={()=>receiptRef.current?.click()} className="w-full min-h-[64px] rounded-[16px] border border-dashed border-white/15 bg-white/[.025] flex items-center justify-center gap-2 text-[11px] text-slate-300"><ImageIcon className="w-5 h-5 text-amber-400"/>{receiptImage?'تغيير صورة الإيصال':'إضافة صورة إيصال'}</button>
             {receiptImage&&<div className="relative mt-2 overflow-hidden rounded-[16px] border border-white/10"><img src={receiptImage} alt="الإيصال" className="w-full max-h-52 object-contain bg-black/20"/><button type="button" onClick={()=>setReceiptImage('')} className="absolute top-2 left-2 w-8 h-8 rounded-lg bg-red-500 text-white flex items-center justify-center"><X className="w-4 h-4"/></button></div>}
           </div>
-          <button type="button" disabled={saving} onClick={()=>void saveExpense()} className="w-full mt-4 h-[52px] rounded-[16px] bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-black text-[13px] flex items-center justify-center gap-2 active:scale-[.98] disabled:opacity-50"><Save className="w-5 h-5"/>{saving?'جاري الحفظ...':editingId?'حفظ التعديل':'حفظ المصروف'}</button>
+          <button type="button" disabled={saving} onClick={()=>void saveExpense()} className="w-full mt-4 h-[52px] rounded-[16px] bg-gradient-to-l from-amber-400 to-orange-500 text-slate-950 font-black text-[13px] flex items-center justify-center gap-2 active:scale-[.98] disabled:opacity-50"><Save className="w-5 h-5"/>{saving?'جاري الحفظ...':editingId?'حفظ التعديل':'حفظ الحركة'}</button>
         </section>
         <section>
           <div className="flex items-end justify-between mb-3 gap-3"><div><h2 className="text-[16px] font-black text-white">جدول المصاريف لشهر {monthNames[month]}</h2><p className="text-[9px] text-slate-500 mt-1">الشهر كامل • {new Date(year,month+1,0).getDate()} يوم • {totals.count} عملية مسجلة</p></div>
