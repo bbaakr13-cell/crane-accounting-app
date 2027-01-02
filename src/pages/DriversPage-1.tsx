@@ -181,7 +181,6 @@ export function DriversPage() {
   const [driverSearch, setDriverSearch] = useState('');
   const [openDocumentsId, setOpenDocumentsId] = useState<number | null>(null);
 
-  // نافذة إضافة حركة سريعة (سلفة / خصم / إضافي)
   const [quickMoveDriver, setQuickMoveDriver] = useState<Driver | null>(null);
   const [quickMoveType, setQuickMoveType] = useState<'سلفة' | 'خصم' | 'إضافي'>('سلفة');
   const [quickMoveAmount, setQuickMoveAmount] = useState('');
@@ -189,7 +188,6 @@ export function DriversPage() {
   const [quickMoveNotes, setQuickMoveNotes] = useState('');
   const [quickMoveBusy, setQuickMoveBusy] = useState(false);
 
-  // نافذة تعديل حركة مباشرة من الكرت
   const [editingMove, setEditingMove] = useState<{ driver: Driver; record: ExpenseRecord } | null>(null);
   const [editMoveAmount, setEditMoveAmount] = useState('');
   const [editMoveDate, setEditMoveDate] = useState('');
@@ -485,68 +483,218 @@ export function DriversPage() {
     const monthOnly = !statementAllMovements;
     const movements = getDriverExpenseRecords(driver)
       .filter((m) => (monthOnly ? String(m.date || '').slice(0, 7) === statementMonth : true))
-      .reverse();
-    const totalEarnings = safeMoney(driver.salary) + getTotalExtra(driver);
-    const totalAdv =
-      movements.filter(isAdvanceRecord).reduce((s, m) => s + safeMoney(m.amount), 0) +
-      (monthOnly ? 0 : safeMoney(driver.withdrawals));
-    const totalDed =
-      movements.filter(isDeductionRecord).reduce((s, m) => s + safeMoney(m.amount), 0) +
-      settlements
-        .filter((s) => String(s.driverId) === String(driver.id) && (monthOnly ? s.period === statementMonth : true))
-        .reduce((s, x) => s + safeMoney(x.absenceDeduction), 0);
-    const paid = settlements
-      .filter((s) => String(s.driverId) === String(driver.id) && (monthOnly ? s.period === statementMonth : true))
-      .reduce((s, x) => s + safeMoney(x.paidNow), 0);
-    const remaining = totalEarnings - totalAdv - totalDed - paid;
-    const issueDate = new Date().toLocaleDateString('en-GB');
-    const amount = (n: number) => `${englishNumber(n)} ر.س`;
-    const rows = movements
-      .map(
-        (m, i) =>
-          `<tr style="background:${i % 2 ? '#f8fafc' : '#fff'}"><td>${safeText(m.date)}</td><td>${safeText(m.category)}</td><td>${safeText(
-            m.notes || '—'
-          )}</td><td style="font-weight:900">${amount(safeMoney(m.amount))}</td></tr>`
-      )
-      .join('');
+      .slice()
+      .sort(
+        (a, b) =>
+          String(a.date || '').localeCompare(String(b.date || '')) ||
+          Number(a.id || 0) - Number(b.id || 0)
+      );
 
-    return `<div dir="rtl" style="width:794px;min-height:1123px;background:#fff;color:#0b1e36;font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif;padding:0;box-sizing:border-box;display:flex;flex-direction:column;">
-      <div style="background:#0d2b49;border-bottom:5px solid #c99b38;padding:24px 32px;color:#fff;display:flex;justify-content:space-between;align-items:center;">
-        <div><div style="font-size:26px;font-weight:900;" dir="ltr">BAKR <span style="color:#e2b857;">PRO</span></div><div style="font-size:12px;color:#cbd5e1;">FLEET & PAYROLL</div></div>
-        <div style="text-align:center;"><div style="font-size:24px;font-weight:900;">كشف حساب السائق</div><div style="font-size:14px;color:#e2b857;">${
-          monthOnly ? periodText(statementMonth) : 'جميع الأشهر'
-        }</div></div>
-        <div style="font-size:12px;text-align:left;">تاريخ الإصدار: ${issueDate}</div>
+    const advanceRows = movements.filter(isAdvanceRecord);
+    const deductionRows = movements.filter(isDeductionRecord);
+    const extraRows = movements.filter(isExtraRecord);
+
+    const manualOld = monthOnly ? 0 : safeMoney(driver.withdrawals);
+    const totalAdv =
+      advanceRows.reduce((s, r) => s + safeMoney(r.amount), 0) + manualOld;
+
+    const settledInPeriod = settlements.filter(
+      (s) =>
+        String(s.driverId) === String(driver.id) &&
+        (monthOnly ? s.period === statementMonth : true)
+    );
+    const paidInPeriod = settledInPeriod.reduce((s, x) => s + safeMoney(x.paidNow), 0);
+    const dedInSettlements = settledInPeriod.reduce(
+      (s, x) => s + safeMoney(x.absenceDeduction),
+      0
+    );
+
+    const totalDed =
+      deductionRows.reduce((s, r) => s + safeMoney(r.amount), 0) + dedInSettlements;
+    const totalExt =
+      safeMoney(driver.extraAmount) +
+      extraRows.reduce((s, r) => s + safeMoney(r.amount), 0);
+    const totalEarn = safeMoney(driver.salary) + totalExt;
+    const remaining = totalEarn - totalAdv - totalDed - paidInPeriod;
+
+    const fmt = (n: number) => `${englishNumber(n)}.00`;
+    const issueDate = new Date().toLocaleDateString('ar-SA-u-ca-gregory', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    });
+    const periodLabel = monthOnly ? periodText(statementMonth) : 'جميع الأشهر';
+
+    const advItems: Array<{ date: string; amount: number }> = [];
+    if (manualOld > 0) {
+      advItems.push({ date: 'سحوبات سابقة', amount: manualOld });
+    }
+    advanceRows.forEach((r) => {
+      advItems.push({ date: r.date || '-', amount: safeMoney(r.amount) });
+    });
+
+    const advHtml = advItems.length
+      ? advItems
+          .map(
+            (r, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td>${safeText(r.date)}</td>
+            <td class="num">${fmt(r.amount)}</td>
+          </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="3" style="color:#64748b;padding:12px;">لا توجد سلف مسجلة</td></tr>`;
+
+    const dedItems: Array<{ date: string; reason: string; amount: number }> = deductionRows.map(
+      (r) => ({
+        date: r.date || '-',
+        reason: r.notes || r.category || 'خصم',
+        amount: safeMoney(r.amount),
+      })
+    );
+    if (dedInSettlements > 0) {
+      dedItems.push({
+        date: monthOnly ? statementMonth : '-',
+        reason: 'خصم غياب (تصفية)',
+        amount: dedInSettlements,
+      });
+    }
+
+    const dedHtml = dedItems.length
+      ? dedItems
+          .map(
+            (r, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td>${safeText(r.date)}</td>
+            <td>${safeText(r.reason)}</td>
+            <td class="num">${fmt(r.amount)}</td>
+          </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="4" style="color:#64748b;padding:12px;">لا توجد خصومات مسجلة</td></tr>`;
+
+    return `
+    <div dir="rtl" class="stl-page">
+      <style>
+        .stl-page { box-sizing:border-box; width:794px; min-height:1122px; background:#f4f7fb; color:#0b1e36; font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif; display:flex; flex-direction:column; overflow:hidden; position:relative; }
+        .stl-page * { box-sizing:border-box; }
+        .stl-hero { position:relative; height:190px; background:linear-gradient(125deg,#071c35 50%,#143860); border-bottom:7px solid #e5b84b; overflow:hidden; flex-shrink:0; }
+        .stl-hero img { position:absolute; left:0; bottom:0; height:100%; width:56%; object-fit:contain; object-position:left bottom; }
+        .stl-brand { position:relative; z-index:2; padding:26px 34px; width:48%; height:100%; display:flex; flex-direction:column; justify-content:center; }
+        .stl-brand-title { font-size:38px; font-weight:900; color:#f6d06b; line-height:1; letter-spacing:1px; }
+        .stl-brand-sub { font-size:13px; color:#cbd5e1; margin-top:6px; font-weight:700; }
+        .stl-brand-desc { font-size:14px; color:#f8fafc; margin-top:4px; font-weight:700; }
+        .stl-title-bar { margin:-22px 30px 14px; position:relative; z-index:3; background:linear-gradient(90deg,#071c35,#0e2d52,#071c35); border:2.5px solid #e5b84b; border-radius:16px; padding:12px 24px; text-align:center; color:#fff; box-shadow:0 6px 18px rgba(7,28,53,0.22); }
+        .stl-title-bar h1 { margin:0; font-size:27px; font-weight:900; }
+        .stl-title-bar div { font-size:12px; color:#f6d06b; letter-spacing:1.2px; margin-top:2px; font-weight:700; }
+        .stl-meta { margin:0 30px 14px; background:#fff; border:1.5px solid #cbd5e1; border-radius:14px; display:grid; grid-template-columns:1.2fr 1fr 1fr; text-align:center; overflow:hidden; box-shadow:0 3px 10px rgba(7,28,53,0.05); }
+        .stl-meta > div { padding:12px 10px; border-left:1.5px solid #e2e8f0; }
+        .stl-meta > div:last-child { border-left:0; }
+        .stl-meta small { display:block; font-size:12px; color:#475569; font-weight:700; }
+        .stl-meta strong { display:block; font-size:19px; color:#071c35; font-weight:900; margin-top:3px; }
+        .stl-card { margin:0 30px 14px; background:#fff; border:1.5px solid #cbd5e1; border-radius:14px; overflow:hidden; box-shadow:0 3px 10px rgba(7,28,53,0.05); }
+        .stl-card-head { background:#f1f5f9; border-bottom:2px solid #071c35; padding:9px 18px; font-size:17px; font-weight:900; color:#071c35; }
+        .stl-table { width:100%; border-collapse:collapse; text-align:center; font-size:13.5px; }
+        .stl-table th { background:#071c35; color:#fff; padding:9px 8px; font-weight:800; border-left:1px solid #1e3a5f; }
+        .stl-table td { padding:9px 8px; border-bottom:1px solid #e2e8f0; border-left:1px solid #e2e8f0; font-weight:700; color:#0f172a; }
+        .stl-table .num { direction:ltr; font-weight:900; }
+        .stl-total-row td { background:linear-gradient(90deg,#f5cb5c,#e5b84b); color:#071c35; font-size:16px; font-weight:900; border-bottom:0; }
+        .stl-grid-two { margin:0 30px 14px; display:grid; grid-template-columns:1.3fr 1fr; gap:12px; }
+        .stl-summary { margin:0 30px 14px; background:#fff; border:1.5px solid #cbd5e1; border-radius:14px; overflow:hidden; box-shadow:0 4px 12px rgba(7,28,53,0.07); }
+        .stl-summary-head { background:#071c35; color:#fff; padding:10px 18px; font-size:18px; font-weight:900; text-align:right; }
+        .stl-summary-grid { display:grid; grid-template-columns:repeat(4,1fr); text-align:center; }
+        .stl-sum-box { border-left:1.5px solid #e2e8f0; }
+        .stl-sum-box:last-child { border-left:0; }
+        .stl-sum-top { background:#0d2b49; color:#f8fafc; font-size:12px; font-weight:800; padding:10px 6px; min-height:40px; display:flex; align-items:center; justify-content:center; }
+        .stl-sum-val { font-size:20px; font-weight:900; color:#071c35; padding:14px 6px; direction:ltr; }
+        .stl-sum-final .stl-sum-top { background:#133a63; color:#f6d06b; }
+        .stl-sum-final .stl-sum-val { background:linear-gradient(135deg,#f6d06b,#e0ae36); color:#071c35; }
+        .stl-signs { margin:auto 30px 16px; display:grid; grid-template-columns:1fr 1fr; gap:30px; text-align:center; padding-top:8px; }
+        .stl-signs strong { font-size:16px; color:#071c35; display:block; margin-bottom:28px; }
+        .stl-signs div { border-bottom:1.5px solid #94a3b8; width:75%; margin:0 auto; }
+        .stl-footer { height:20px; background:linear-gradient(90deg,#071c35 65%,#e5b84b 100%); border-top:4px solid #e5b84b; flex-shrink:0; }
+      </style>
+
+      <div class="stl-hero">
+        <img src="/vip-sany-crane.webp" alt="Crane" />
+        <div class="stl-brand">
+          <div class="stl-brand-title" dir="ltr">BAKR PRO</div>
+          <div class="stl-brand-sub" dir="ltr">Bakr Almasbhi</div>
+          <div class="stl-brand-desc">إدارة معداتك نحو نجاح أكبر</div>
+        </div>
       </div>
-      <div style="padding:24px 32px;flex:1;">
-        <div style="border:1.5px solid #cbd5e1;border-radius:12px;padding:16px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;">
-          <div><div style="font-size:22px;font-weight:900;">${safeText(driver.name)}</div><div style="font-size:14px;color:#475569;margin-top:4px;">${safeText(
-            driver.equipment || 'سائق كرين'
-          )} • ${safeText(driver.phone || '—')}</div></div>
-          <div style="background:#0d2b49;color:#e2b857;padding:8px 18px;border-radius:10px;font-size:18px;font-weight:900;">الصافي المستحق: ${amount(
-            remaining
-          )}</div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px;text-align:center;">
-          <div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;"><div style="font-size:12px;color:#475569;">الراتب + الإضافي</div><div style="font-size:18px;font-weight:900;margin-top:4px;">${amount(
-            totalEarnings
-          )}</div></div>
-          <div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;"><div style="font-size:12px;color:#475569;">السلف</div><div style="font-size:18px;font-weight:900;margin-top:4px;color:#b45309;">${amount(
-            totalAdv
-          )}</div></div>
-          <div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;"><div style="font-size:12px;color:#475569;">الخصومات</div><div style="font-size:18px;font-weight:900;margin-top:4px;color:#b91c1c;">${amount(
-            totalDed
-          )}</div></div>
-          <div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;"><div style="font-size:12px;color:#475569;">دفعات التصفية</div><div style="font-size:18px;font-weight:900;margin-top:4px;color:#15803d;">${amount(
-            paid
-          )}</div></div>
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:14px;text-align:center;">
-          <thead><tr style="background:#0d2b49;color:#fff;"><th style="padding:10px;">التاريخ</th><th style="padding:10px;">النوع</th><th style="padding:10px;">البيان</th><th style="padding:10px;">المبلغ</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="4" style="padding:18px;color:#64748b;">لا توجد حركات مسجلة</td></tr>'}</tbody>
+
+      <div class="stl-title-bar">
+        <h1>كشف حساب السائق</h1>
+        <div dir="ltr">— Driver Account Statement —</div>
+      </div>
+
+      <div class="stl-meta">
+        <div><small>اسم السائق</small><strong>${safeText(driver.name)}</strong></div>
+        <div><small>الشهر</small><strong>${safeText(periodLabel)}</strong></div>
+        <div><small>تاريخ الإصدار</small><strong>${safeText(issueDate)}</strong></div>
+      </div>
+
+      <div class="stl-card">
+        <div class="stl-card-head">الاستحقاقات (الراتب والإضافي)</div>
+        <table class="stl-table">
+          <thead>
+            <tr><th style="width:55px;">م</th><th>البيان</th><th style="width:180px;">المبلغ (ر.س)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>الراتب الأساسي</td><td class="num">${fmt(safeMoney(driver.salary))}</td></tr>
+            <tr><td>2</td><td>الإضافي</td><td class="num">${fmt(totalExt)}</td></tr>
+            <tr class="stl-total-row"><td colspan="2">إجمالي الاستحقاقات</td><td class="num">${fmt(totalEarn)}</td></tr>
+          </tbody>
         </table>
       </div>
-      <div style="background:#0d2b49;border-top:4px solid #c99b38;color:#e2e8f0;text-align:center;padding:10px;font-size:12px;">BAKR PRO • كشف حساب سائق المعدة</div>
+
+      <div class="stl-grid-two">
+        <div class="stl-card" style="margin:0;">
+          <div class="stl-card-head">تفاصيل الخصومات</div>
+          <table class="stl-table">
+            <thead>
+              <tr><th style="width:36px;">م</th><th style="width:92px;">التاريخ</th><th>سبب الخصم</th><th style="width:82px;">المبلغ</th></tr>
+            </thead>
+            <tbody>
+              ${dedHtml}
+              <tr class="stl-total-row"><td colspan="3">إجمالي الخصومات</td><td class="num">${fmt(totalDed)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="stl-card" style="margin:0;">
+          <div class="stl-card-head">السلف</div>
+          <table class="stl-table">
+            <thead>
+              <tr><th style="width:36px;">م</th><th>التاريخ</th><th style="width:88px;">المبلغ</th></tr>
+            </thead>
+            <tbody>
+              ${advHtml}
+              <tr class="stl-total-row"><td colspan="2">إجمالي السلف</td><td class="num">${fmt(totalAdv)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="stl-summary">
+        <div class="stl-summary-head">ملخص الحساب</div>
+        <div class="stl-summary-grid">
+          <div class="stl-sum-box"><div class="stl-sum-top">إجمالي الاستحقاقات</div><div class="stl-sum-val">${fmt(totalEarn)}</div></div>
+          <div class="stl-sum-box"><div class="stl-sum-top">إجمالي السلف</div><div class="stl-sum-val">${fmt(totalAdv)}</div></div>
+          <div class="stl-sum-box"><div class="stl-sum-top">إجمالي الخصومات</div><div class="stl-sum-val">${fmt(totalDed)}</div></div>
+          <div class="stl-sum-box stl-sum-final"><div class="stl-sum-top">الصافي المستحق</div><div class="stl-sum-val">${fmt(remaining)}</div></div>
+        </div>
+      </div>
+
+      <div class="stl-signs">
+        <div><strong>توقيع السائق</strong><div></div></div>
+        <div><strong>توقيع المسؤول</strong><div></div></div>
+      </div>
+
+      <div class="stl-footer"></div>
     </div>`;
   }
 
@@ -750,6 +898,18 @@ export function DriversPage() {
     document.body.appendChild(host);
     try {
       await document.fonts.ready;
+      const imgs = Array.from(host.querySelectorAll('img')) as HTMLImageElement[];
+      await Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                img.onload = () => resolve();
+                img.onerror = () => resolve();
+                setTimeout(resolve, 3500);
+              })
+        )
+      );
       const canvas = await html2canvas(host.firstElementChild as HTMLElement, { scale: 2, backgroundColor: '#fff', useCORS: true, logging: false });
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST');
