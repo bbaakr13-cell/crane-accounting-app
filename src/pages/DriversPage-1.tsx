@@ -580,13 +580,9 @@ export function DriversPage() {
       <style>
         .stl-page { box-sizing:border-box; width:794px; min-height:1122px; background:#f4f7fb; color:#0b1e36; font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif; display:flex; flex-direction:column; overflow:hidden; position:relative; }
         .stl-page * { box-sizing:border-box; }
-        .stl-hero { position:relative; height:190px; background:linear-gradient(125deg,#071c35 50%,#143860); border-bottom:7px solid #e5b84b; overflow:hidden; flex-shrink:0; }
-        .stl-hero img { position:absolute; left:0; bottom:0; height:100%; width:56%; object-fit:contain; object-position:left bottom; }
-        .stl-brand { position:relative; z-index:2; padding:26px 34px; width:48%; height:100%; display:flex; flex-direction:column; justify-content:center; }
-        .stl-brand-title { font-size:38px; font-weight:900; color:#f6d06b; line-height:1; letter-spacing:1px; }
-        .stl-brand-sub { font-size:13px; color:#cbd5e1; margin-top:6px; font-weight:700; }
-        .stl-brand-desc { font-size:14px; color:#f8fafc; margin-top:4px; font-weight:700; }
-        .stl-title-bar { margin:-22px 30px 14px; position:relative; z-index:3; background:linear-gradient(90deg,#071c35,#0e2d52,#071c35); border:2.5px solid #e5b84b; border-radius:16px; padding:12px 24px; text-align:center; color:#fff; box-shadow:0 6px 18px rgba(7,28,53,0.22); }
+        .stl-hero { position:relative; width:100%; height:175px; background:#071c35; border-bottom:6px solid #e5b84b; overflow:hidden; flex-shrink:0; }
+        .stl-hero img { width:100%; height:100%; object-fit:cover; object-position:center; display:block; }
+        .stl-title-bar { margin:14px 30px 14px; position:relative; z-index:3; background:linear-gradient(90deg,#071c35,#0e2d52,#071c35); border:2.5px solid #e5b84b; border-radius:16px; padding:12px 24px; text-align:center; color:#fff; box-shadow:0 6px 18px rgba(7,28,53,0.22); }
         .stl-title-bar h1 { margin:0; font-size:27px; font-weight:900; }
         .stl-title-bar div { font-size:12px; color:#f6d06b; letter-spacing:1.2px; margin-top:2px; font-weight:700; }
         .stl-meta { margin:0 30px 14px; background:#fff; border:1.5px solid #cbd5e1; border-radius:14px; display:grid; grid-template-columns:1.2fr 1fr 1fr; text-align:center; overflow:hidden; box-shadow:0 3px 10px rgba(7,28,53,0.05); }
@@ -614,16 +610,11 @@ export function DriversPage() {
         .stl-signs { margin:auto 30px 16px; display:grid; grid-template-columns:1fr 1fr; gap:30px; text-align:center; padding-top:8px; }
         .stl-signs strong { font-size:16px; color:#071c35; display:block; margin-bottom:28px; }
         .stl-signs div { border-bottom:1.5px solid #94a3b8; width:75%; margin:0 auto; }
-        .stl-footer { height:20px; background:linear-gradient(90deg,#071c35 65%,#e5b84b 100%); border-top:4px solid #e5b84b; flex-shrink:0; }
+        .stl-footer { height:26px; background:#071c35; border-top:4px solid #e5b84b; color:#e2e8f0; font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
       </style>
 
       <div class="stl-hero">
-        <img src="/vip-sany-crane.webp" alt="Crane" />
-        <div class="stl-brand">
-          <div class="stl-brand-title" dir="ltr">BAKR PRO</div>
-          <div class="stl-brand-sub" dir="ltr">Bakr Almasbhi</div>
-          <div class="stl-brand-desc">إدارة معداتك نحو نجاح أكبر</div>
-        </div>
+        <img src="/vip-header-banner.png" alt="BAKR PRO" />
       </div>
 
       <div class="stl-title-bar">
@@ -694,7 +685,7 @@ export function DriversPage() {
         <div><strong>توقيع المسؤول</strong><div></div></div>
       </div>
 
-      <div class="stl-footer"></div>
+      <div class="stl-footer">BAKR PRO — كشف حساب السائق — 0558995962</div>
     </div>`;
   }
 
@@ -772,13 +763,9 @@ export function DriversPage() {
       <style>
         .stl-page { box-sizing:border-box; width:794px; height:1122px; background:#f4f7fb; color:#0b1e36; font-family:Cairo,Tajawal,Tahoma,Arial,sans-serif; display:flex; flex-direction:column; overflow:hidden; position:relative; }
         .stl-page * { box-sizing:border-box; }
-        .stl-hero { position:relative; height:190px; background:linear-gradient(125deg,#071c35 50%,#143860); border-bottom:7px solid #e5b84b; overflow:hidden; flex-shrink:0; }
-        .stl-hero img { position:absolute; left:0; bottom:0; height:100%; width:56%; object-fit:contain; object-position:left bottom; }
-        .stl-brand { position:relative; z-index:2; padding:26px 34px; width:48%; height:100%; display:flex; flex-direction:column; justify-content:center; }
-        .stl-brand-title { font-size:38px; font-weight:900; color:#f6d06b; line-height:1; letter-spacing:1px; }
-        .stl-brand-sub { font-size:13px; color:#cbd5e1; margin-top:6px; font-weight:700; }
-        .stl-brand-desc { font-size:14px; color:#f8fafc; margin-top:4px; font-weight:700; }
-        .stl-title-bar { margin:-22px 30px 14px; position:relative; z-index:3; background:linear-gradient(90deg,#071c35,#0e2d52,#071c35); border:2.5px solid #e5b84b; border-radius:16px; padding:12px 24px; text-align:center; color:#fff; box-shadow:0 6px 18px rgba(7,28,53,0.22); }
+        .stl-hero { position:relative; width:100%; height:175px; background:#071c35; border-bottom:6px solid #e5b84b; overflow:hidden; flex-shrink:0; }
+        .stl-hero img { width:100%; height:100%; object-fit:cover; object-position:center; display:block; }
+        .stl-title-bar { margin:14px 30px 14px; position:relative; z-index:3; background:linear-gradient(90deg,#071c35,#0e2d52,#071c35); border:2.5px solid #e5b84b; border-radius:16px; padding:12px 24px; text-align:center; color:#fff; box-shadow:0 6px 18px rgba(7,28,53,0.22); }
         .stl-title-bar h1 { margin:0; font-size:27px; font-weight:900; }
         .stl-title-bar div { font-size:12px; color:#f6d06b; letter-spacing:1.2px; margin-top:2px; font-weight:700; }
         .stl-meta { margin:0 30px 14px; background:#fff; border:1.5px solid #cbd5e1; border-radius:14px; display:grid; grid-template-columns:1.2fr 1fr 1fr; text-align:center; overflow:hidden; box-shadow:0 3px 10px rgba(7,28,53,0.05); }
@@ -806,16 +793,11 @@ export function DriversPage() {
         .stl-signs { margin:auto 30px 16px; display:grid; grid-template-columns:1fr 1fr; gap:30px; text-align:center; padding-top:8px; }
         .stl-signs strong { font-size:16px; color:#071c35; display:block; margin-bottom:28px; }
         .stl-signs div { border-bottom:1.5px solid #94a3b8; width:75%; margin:0 auto; }
-        .stl-footer { height:20px; background:linear-gradient(90deg,#071c35 65%,#e5b84b 100%); border-top:4px solid #e5b84b; flex-shrink:0; }
+        .stl-footer { height:26px; background:#071c35; border-top:4px solid #e5b84b; color:#e2e8f0; font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
       </style>
 
       <div class="stl-hero">
-        <img src="/vip-sany-crane.webp" alt="Crane" />
-        <div class="stl-brand">
-          <div class="stl-brand-title" dir="ltr">BAKR PRO</div>
-          <div class="stl-brand-sub" dir="ltr">Bakr Almasbhi</div>
-          <div class="stl-brand-desc">إدارة معداتك نحو نجاح أكبر</div>
-        </div>
+        <img src="/vip-header-banner.png" alt="BAKR PRO" />
       </div>
 
       <div class="stl-title-bar">
@@ -886,7 +868,7 @@ export function DriversPage() {
         <div><strong>توقيع المسؤول</strong><div></div></div>
       </div>
 
-      <div class="stl-footer"></div>
+      <div class="stl-footer">BAKR PRO — كشف تصفية حساب السائق — 0558995962</div>
     </div>`;
   }
 
